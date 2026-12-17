@@ -6,6 +6,7 @@ __pycache__/
 # Microscopy data and generated results (large)
 *.czi
 results/
+!benchmarks/results/
 *.tif
 *.tiff
 *.npy

@@ -1,0 +1,69 @@
+case,quantity,plane,true,measured,error
+doublet R=8 d=4,junction angle outside,thin,151.04497562814012,145.84,-5.2
+doublet R=8 d=4,junction angle inside,thin,104.47751218592994,106.8,2.32
+doublet R=8 d=4,junction angle inside,thin,104.47751218592994,107.36,2.88
+doublet R=8 d=4,junction angle outside,thin,151.04497562814012,147.33,-3.71
+doublet R=8 d=4,junction angle inside,thin,104.47751218592994,106.21,1.73
+doublet R=8 d=4,junction angle inside,thin,104.47751218592994,106.46,1.98
+doublet R=8 d=4,junction angle outside,wide,151.04497562814012,147.34,-3.7
+doublet R=8 d=4,junction angle inside,wide,104.47751218592994,106.65,2.17
+doublet R=8 d=4,junction angle inside,wide,104.47751218592994,106.01,1.53
+doublet R=8 d=4,junction angle outside,wide,151.04497562814012,151.05,0.01
+doublet R=8 d=4,junction angle inside,wide,104.47751218592994,103.73,-0.75
+doublet R=8 d=4,junction angle inside,wide,104.47751218592994,105.22,0.74
+doublet R=8 d=8,junction angle outside,thin,119.99999999999997,121.26,1.26
+doublet R=8 d=8,junction angle inside,thin,120.00000000000001,117.01,-2.99
+doublet R=8 d=8,junction angle inside,thin,120.00000000000001,121.73,1.73
+doublet R=8 d=8,junction angle outside,thin,119.99999999999997,119.62,-0.38
+doublet R=8 d=8,junction angle inside,thin,120.00000000000001,119.16,-0.84
+doublet R=8 d=8,junction angle inside,thin,120.00000000000001,121.22,1.22
+doublet R=8 d=8,junction angle outside,wide,119.99999999999997,121.49,1.49
+doublet R=8 d=8,junction angle inside,wide,120.00000000000001,118.64,-1.36
+doublet R=8 d=8,junction angle inside,wide,120.00000000000001,119.87,-0.13
+doublet R=8 d=8,junction angle outside,wide,119.99999999999997,117.92,-2.08
+doublet R=8 d=8,junction angle inside,wide,120.00000000000001,119.93,-0.07
+doublet R=8 d=8,junction angle inside,wide,120.00000000000001,122.15,2.15
+doublet R=8 d=11.2,junction angle outside,thin,91.14599199838858,88.1,-3.05
+doublet R=8 d=11.2,junction angle inside,thin,134.4270040008057,134.61,0.18
+doublet R=8 d=11.2,junction angle inside,thin,134.4270040008057,137.3,2.87
+doublet R=8 d=11.2,junction angle outside,thin,91.14599199838858,88.54,-2.61
+doublet R=8 d=11.2,junction angle inside,thin,134.4270040008057,134.81,0.38
+doublet R=8 d=11.2,junction angle inside,thin,134.4270040008057,136.65,2.22
+doublet R=8 d=11.2,junction angle outside,wide,91.14599199838858,89.61,-1.54
+doublet R=8 d=11.2,junction angle inside,wide,134.4270040008057,135.03,0.6
+doublet R=8 d=11.2,junction angle inside,wide,134.4270040008057,135.37,0.94
+doublet R=8 d=11.2,junction angle outside,wide,91.14599199838858,90.68,-0.47
+doublet R=8 d=11.2,junction angle inside,wide,134.4270040008057,133.67,-0.76
+doublet R=8 d=11.2,junction angle inside,wide,134.4270040008057,135.65,1.22
+doublet R=6 d=6,junction angle outside,thin,119.99999999999997,116.59,-3.41
+doublet R=6 d=6,junction angle inside,thin,120.00000000000001,119.86,-0.14
+doublet R=6 d=6,junction angle inside,thin,120.00000000000001,123.54,3.54
+doublet R=6 d=6,junction angle outside,thin,119.99999999999997,109.52,-10.48
+doublet R=6 d=6,junction angle inside,thin,120.00000000000001,125.58,5.58
+doublet R=6 d=6,junction angle inside,thin,120.00000000000001,124.9,4.9
+doublet R=6 d=6,junction angle outside,wide,119.99999999999997,111.48,-8.52
+doublet R=6 d=6,junction angle inside,wide,120.00000000000001,122.89,2.89
+doublet R=6 d=6,junction angle inside,wide,120.00000000000001,125.63,5.63
+doublet R=6 d=6,junction angle outside,wide,119.99999999999997,117.13,-2.87
+doublet R=6 d=6,junction angle inside,wide,120.00000000000001,120.28,0.28
+doublet R=6 d=6,junction angle inside,wide,120.00000000000001,122.59,2.59
+doublet R=12 d=12,junction angle outside,thin,119.99999999999997,121.11,1.11
+doublet R=12 d=12,junction angle inside,thin,120.00000000000001,118.33,-1.67
+doublet R=12 d=12,junction angle inside,thin,120.00000000000001,120.56,0.56
+doublet R=12 d=12,junction angle outside,thin,119.99999999999997,119.13,-0.87
+doublet R=12 d=12,junction angle inside,thin,120.00000000000001,118.71,-1.29
+doublet R=12 d=12,junction angle inside,thin,120.00000000000001,122.16,2.16
+doublet R=12 d=12,junction angle outside,wide,119.99999999999997,119.81,-0.19
+doublet R=12 d=12,junction angle inside,wide,120.00000000000001,119.55,-0.45
+doublet R=12 d=12,junction angle inside,wide,120.00000000000001,120.64,0.64
+doublet R=12 d=12,junction angle outside,wide,119.99999999999997,119.65,-0.35
+doublet R=12 d=12,junction angle inside,wide,120.00000000000001,119.1,-0.9
+doublet R=12 d=12,junction angle inside,wide,120.00000000000001,121.25,1.25
+curved face R=12,contact-face radius,thin,12.0,12.09,0.09
+curved face R=12,contact-face radius,wide,12.0,11.96,-0.04
+wedge 90°,tip angle,thin,90.0,89.34,-0.66
+wedge 90°,tip angle,thin,90.0,88.9,-1.1
+wedge 120°,tip angle,thin,120.0,121.65,1.65
+wedge 120°,tip angle,thin,120.0,118.55,-1.45
+wedge 140°,tip angle,thin,140.0,139.11,-0.89
+wedge 140°,tip angle,thin,140.0,139.78,-0.22
