@@ -1,0 +1,33 @@
+[project]
+name = "3d-cell-segmentation"
+version = "0.2.0"
+description = "3D cell segmentation of two-color z-stacks, cell meshes, and contact angles of a cell pair from 2D cross-sections"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "scikit-image>=0.26",
+    "czifile>=2026.10",
+    "tifffile",
+    "imagecodecs",
+    "pandas",
+    "matplotlib",
+    "plotly",
+    "trimesh>=4.0",
+]
+
+[tool.poetry]
+# A set of scripts, not an installable package: `poetry install` sets up the environment only.
+package-mode = false
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:skimage.*"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
