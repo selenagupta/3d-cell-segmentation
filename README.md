@@ -108,11 +108,11 @@ Everything is measured on 2D cell outlines in two cross-sections of the pair's m
 
 The face normal and both directions come from principal axes of the label voxels, so placing the planes needs no hand step.
 
-**In each plane (8 angles across both planes):**
+**In each plane (8 angles across both planes: per plane, the top and bottom junctions and both tips):**
 
 | Measurement | Where | How |
 |---|---|---|
-| Junction angles, top and bottom | where the contact face meets the outer outline | Three branches leave the junction: the contact face and each cell's free outline. Each gets a quadratic fit 0.5–5 µm from the corner. The angles are taken between tangents at the junction: outside the pair (between the two free outlines) and inside each cell. The three add up to 360°. |
+| Junction angles, top and bottom | where the contact face meets the outer outline | Three branches leave the junction: the contact face and each cell's free outline. Each gets a quadratic fit 0.5–5 µm from the corner. The angles are taken between tangents at the junction. The reported angle is the one inside each cell, between the contact face and that cell's free outline. The angle outside the pair (between the two free outlines) is also in the CSV. The three add up to 360°. |
 | Tip angles, one per cell | each cell's outermost point along the pair axis | Angle between the outline's two sides, inside the cell. A rounded end gives about 180°. |
 | Contact-face curvature | the cell:cell boundary between the junctions | Circle fit: radius (µm), curvature (1/µm), arc angle (°), and which cell it bulges into. A face bulges away from the cell with the higher pressure. |
 

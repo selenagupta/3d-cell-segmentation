@@ -40,6 +40,7 @@ def test_axis_points_from_cell_i_to_cell_j():
 def test_flat_contact_face_has_negligible_arc():
     _, t = measure(doublet(8, 8, SPACING)[0])
     assert (t.face_arc_deg < 3).all()
+    assert (t.face_bulge == "flat").all()
 
 
 def test_curved_contact_face_radius_and_bulge():

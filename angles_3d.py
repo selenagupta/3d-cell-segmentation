@@ -259,8 +259,11 @@ def measure_section(li, lj, tol=0.1, ds=0.05, skip=0.5, reach=5.0):
     inner = face_pts[(s >= skip) & (s <= s[-1] - skip)]
     chord = float(np.linalg.norm(face_pts[-1] - face_pts[0]))
     center, radius = fit_circle(inner, max_radius=1e4)
-    if center is None:
-        curvature, arc_deg, bulge = 0.0, 0.0, "flat"
+    if center is None or chord / (2 * radius) < np.sin(np.radians(1.0)):  # arc under 2°: flat
+        radius = np.inf if center is None else radius
+        curvature = 0.0 if center is None else 1.0 / radius
+        arc_deg = 0.0 if center is None else float(np.degrees(2 * np.arcsin(chord / (2 * radius))))
+        bulge = "flat"
     else:
         curvature = 1.0 / radius
         arc_deg = float(np.degrees(2 * np.arcsin(min(chord / (2 * radius), 1.0))))
@@ -294,7 +297,7 @@ def table(i, j, results):
     for name, r in results.items():
         row = dict(cell_i=i, cell_j=j, plane=name)
         for pos, jn in zip(("top", "bottom"), r["junctions"]):
-            for key in ("angle_outside", "angle_in_i", "angle_in_j", "closure_error",
+            for key in ("angle_in_i", "angle_in_j", "angle_outside", "closure_error",
                         "radius_free_i", "radius_free_j"):
                 row[f"{pos}_{key}"] = round(jn[key], 2)
         row["tip_i_angle"] = round(r["tips"][0]["angle"], 2)
@@ -325,9 +328,11 @@ def plot(results, i, j, path, ray=3.0):
             for t in jn["tangents"]:
                 ax.plot([p[0], p[0] + ray * t[0]], [p[1], p[1] + ray * t[1]], color="white", lw=0.8)
             ax.add_patch(plt.Circle(p, 1.2, fill=False, color="#ff3c3c", lw=1.5))
-            ax.annotate(f"{jn['angle_outside']:.0f}° out\n{jn['angle_in_i']:.0f}° | {jn['angle_in_j']:.0f}°",
-                        p, (0, 14 if p[1] > 0 else -30), textcoords="offset points", color="white",
-                        fontsize=8, ha="center")
+            # The angle inside each cell, written on that cell's side of the junction.
+            dy = 12 if p[1] > 0 else -12
+            for key, dx in (("angle_in_i", -16), ("angle_in_j", 16)):
+                ax.annotate(f"{jn[key]:.0f}°", p, (dx, dy), textcoords="offset points", color="white",
+                            fontsize=9, ha="right" if dx < 0 else "left", va="center")
         for tip, dx in zip(r["tips"], (-1, 1)):
             p = tip["point"]
             for t in tip["tangents"]:
@@ -335,9 +340,11 @@ def plot(results, i, j, path, ray=3.0):
             ax.add_patch(plt.Circle(p, 1.2, fill=False, color="#ff3c3c", lw=1.5))
             ax.annotate(f"{tip['angle']:.0f}°", p, (dx * 22, 0), textcoords="offset points", color="white",
                         fontsize=8, ha="center", va="center")
-        desc = (f"R = {f['radius_um']:.1f} µm, arc {f['arc_deg']:.0f}°, bulges {f['bulge']}"
-                if np.isfinite(f["radius_um"]) else "flat")
-        ax.set_title(f"{name} plane: cells {i} | {j}\ncontact face {desc}", color="white", fontsize=10)
+        into = {"into i": f"into {i}", "into j": f"into {j}"}.get(f["bulge"], f["bulge"])
+        desc = (f"R = {f['radius_um']:.1f} µm, arc {f['arc_deg']:.0f}°, bulges {into}"
+                if f["bulge"] != "flat" else "flat")
+        ax.set_title(f"{name} plane: cell {i} (left) | cell {j} (right)\ncontact face {desc}",
+                     color="white", fontsize=10)
         ax.set_aspect("equal")
         ax.tick_params(colors="gray")
         ax.set_xlabel("µm along pair axis", color="gray")
@@ -394,7 +401,8 @@ def main():
     df = table(*names, results)
     df.to_csv(out / f"{stem}_angles.csv", index=False)
     plot(results, *names, out / f"{stem}_sections.png")
-    cols = ["plane", "top_angle_outside", "bottom_angle_outside", "tip_i_angle", "tip_j_angle",
+    cols = ["plane", "top_angle_in_i", "top_angle_in_j", "bottom_angle_in_i", "bottom_angle_in_j",
+            "tip_i_angle", "tip_j_angle",
             "face_radius_um", "face_arc_deg", "face_bulge"]
     print(df[cols].to_string(index=False))
     print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl")
