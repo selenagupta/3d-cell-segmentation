@@ -23,6 +23,7 @@ to also save the scene. 1 Blender unit = 1 µm; z is depth into the stack.
 """
 
 import argparse
+import colorsys
 import csv
 import json
 import math
@@ -56,6 +57,9 @@ def parse_args():
                     help="without --frame: camera elevation and azimuth in degrees")
     ap.add_argument("--color", action="append", default=[], metavar="IDS=HEX",
                     help="draw these cell ids in this color, e.g. 3,4=#E69F00 (repeatable)")
+    ap.add_argument("--color-by-id", action="store_true",
+                    help="give every cell id its own fixed color (the same as track_3d.py's figure), "
+                         "e.g. for meshes of <name>_tNN_tracks.tif, where the id is the track")
     ap.add_argument("--others", metavar="HEX", help="color for cells not named by --color "
                                                     "(default: their two-color class)")
     ap.add_argument("--alpha", type=float, default=1.0, help="opacity of the cells (1 = solid)")
@@ -95,6 +99,12 @@ def material(name, rgba, alpha=1.0, emission=0.0):
     return mat
 
 
+def id_rgba(cid):
+    """Fixed color per id: hues spaced by the golden ratio (matches track_3d.id_color)."""
+    r, g, b = colorsys.hsv_to_rgb((cid * 0.618034) % 1.0, 0.6, 0.95)
+    return hex_rgba(f"#{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}")
+
+
 def class_color(obj_name):
     for key, rgba in CLASS_COLORS.items():
         if obj_name.endswith(key):
@@ -117,6 +127,8 @@ def import_meshes(paths, p):
         cid = int(m.group(1)) if m else None
         if cid in rules:
             key, rgba = rules[cid]
+        elif p.color_by_id and cid is not None:
+            key, rgba = f"id_{cid}", id_rgba(cid)
         elif p.others:
             key, rgba = "others", hex_rgba(p.others)
         o.data.materials.clear()

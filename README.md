@@ -1,20 +1,20 @@
 # 3D cell segmentation
 
-3D segmentation of two-color Zeiss `.czi` z-stacks in Python (intensity thresholds, binary morphology and seeded 3D watershed), followed by surface meshes, Blender renders, and the contact angles and contact-face curvature of touching cell pairs, measured on 2D cross-sections.
+3D segmentation of two-color Zeiss `.czi` z-stacks in Python (intensity thresholds, binary morphology and seeded 3D watershed), followed by surface meshes, Blender renders, the contact angles and contact-face curvature of touching cell pairs measured on 2D cross-sections, and 3D cell tracking through time-lapses.
 
-One pipeline, two kinds of data: a dense tissue where both colors mark membranes, and separate cell pairs where one color marks membranes and the other marks small proteins.
+One pipeline, three kinds of data: a dense tissue where both colors mark membranes, separate cell pairs where one color marks membranes and the other marks small proteins, and a time-lapse of a dense tissue.
 
-| | Dense tissue (`1.czi`) | Two cell pairs (double-pair stack) |
-|---|---|---|
-| Sample | about 120 tightly packed cells | two touching cell pairs (z 1–120 and z 130–200), attached to non-migratory cells that show how the animal is oriented |
-| Magenta channel | membranes of every cell | membranes, used for the cell contacts |
-| Green channel | membranes of a subset of cells | small proteins, seen as bright spots |
-| Acquisition | raw Airyscan, 8-bit, 231 × 512 × 512, 0.29 × 0.21 × 0.21 µm voxels | processed Airyscan, 16-bit, 200 × 488 × 488, 0.24 × 0.14 × 0.14 µm voxels |
-| Command | `segment_3d.py 1.czi` | `segment_3d.py double_pair.czi --membrane magenta --spots green` |
-| Result | 122 cells: 105 magenta only, 8 green only, 9 neither | 7 cells: both pairs and the non-migratory cells, with the boundary inside each pair corrected from a hand tracing; 651 green spots assigned to cells |
-| Measured pair | cells 87 + 111 | cells 4 + 3 and cells 7 + 6 |
+| | Dense tissue (`1.czi`) | Two cell pairs (double-pair stack) | Time-lapse (`timelapse_1-2-3.czi`) |
+|---|---|---|---|
+| Sample | about 120 tightly packed cells | two touching cell pairs (z 1–120 and z 130–200), attached to non-migratory cells that show how the animal is oriented | a dense tissue like `1.czi`, imaged 3 times, 3.5 min apart |
+| Magenta channel | membranes of every cell | membranes, used for the cell contacts | membranes of every cell |
+| Green channel | membranes of a subset of cells | small proteins, seen as bright spots | a subset of cells |
+| Acquisition | raw Airyscan, 8-bit, 231 × 512 × 512, 0.29 × 0.21 × 0.21 µm voxels | processed Airyscan, 16-bit, 200 × 488 × 488, 0.24 × 0.14 × 0.14 µm voxels | processed Airyscan, 16-bit, 3 × 157 × 488 × 488, 0.29 × 0.21 × 0.21 µm voxels |
+| Command | `segment_3d.py 1.czi` | `segment_3d.py double_pair.czi --membrane magenta --spots green` | `segment_3d.py timelapse.czi --time all`, then `track_3d.py --propagate` |
+| Result | 122 cells: 105 magenta only, 8 green only, 9 neither | 7 cells: both pairs and the non-migratory cells, with the boundary inside each pair corrected from a hand tracing; 651 green spots assigned to cells | 85 cells at the start; 52 followed through all three time points |
+| Measured | angles of the pair 87 + 111 | angles of the pairs 4 + 3 and 7 + 6 | drift, tracks, speed, volume change |
 
-The image files are not in the repository (4.0 GB and 191 MB).
+The image files are not in the repository (4.0 GB, 191 MB and 449 MB).
 
 ## Pipeline
 
@@ -23,6 +23,7 @@ The image files are not in the repository (4.0 GB and 191 MB).
              ──► mesh_3d.py ────► one closed surface mesh per cell (STL, OBJ)
              ──► blender/render_cells.py ──► 3D renders
              ──► angles_3d.py ──► one cell pair: two cross-sections, 8 angles, contact-face curvature
+time-lapse ──► segment_3d.py --time all ──► track_3d.py ──► tracks, drift, speed, volume change per cell
 ```
 
 ## Example 1: dense tissue, both channels mark membranes
@@ -79,11 +80,30 @@ Both pairs, each cut through its contact face, with the outlines over the membra
 
 Pair 1's wide plane and pair 2's thin plane run mostly along z, where the optical resolution is about three times coarser and the bright membrane between the cells smears above and below them, so the cell mask bulges there. In pair 2 all four junctions sit on a small ridge of the outline (outside angles of 198° to 239°, where touching cells normally give less than 180°), so treat pair 2's junction angles as the least reliable in the table. In the wide plane, cell 6's far end is where it touches a non-migratory cell, not a free tip, and cell 7's 31° tip is a thin protrusion.
 
+## Example 3: tracking cells through a time-lapse
+
+Each time point is segmented, then `track_3d.py` follows every cell from one time point to the next. The tissue drifted 0.56 µm and then 0.38 µm between time points; that drift is measured from the membrane images and removed. Cells followed through all three time points keep one color; the rest are gray.
+
+![Tracked cells at three time points, and each cell's path](docs/track_slices.png)
+
+![The 52 cells followed through all three time points, rendered in Blender at each time point](docs/track_render.png)
+
+| | Time points segmented separately, then linked | Each cell carried forward as the seed for the next time point (`--propagate`) |
+|---|---|---|
+| Cells per time point | 85, 78, 80 | 85, 102, 93 |
+| Followed through all three time points | 33 | 52 |
+| Median overlap (IoU) of linked cells, per step | 0.49, 0.48 | 0.55, 0.52 |
+| Direct link from the first to the last time point vs the chain through the middle one | 24 agree, 2 differ, 7 not linked directly | 46 agree, 0 differ, 6 not linked directly |
+| Median speed of followed cells | 0.63 µm/min | 0.43 µm/min |
+| Run time | 23 s | 95 s |
+
+The image barely changes between time points (correlation about 0.96 after removing the drift), but where the faces between cells are faint, a watershed run on each time point alone places them differently each time, so the same tissue is cut into different cells. Carrying each cell forward as a seed keeps the cut consistent, and its boundaries are still found in the new image. The two methods measure different speeds on the same images, so part of each speed is segmentation noise rather than cell movement. Cells with faint faces are followed least often: of the quarter of cells with the faintest faces, 7 of 22 last all three time points; of the quarter with the brightest, 16 of 21. Three time points are enough to show the method, not to measure how fast cells move.
+
 ## Setup
 
 ```bash
 poetry install            # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-poetry run pytest         # 17 tests on synthetic cells and volumes with known answers
+poetry run pytest         # 21 tests on synthetic cells and volumes with known answers
 pip install bpy           # only for the Blender renders, or run them inside Blender
 ```
 
@@ -106,6 +126,8 @@ python segment_3d.py path/to/double_pair.czi --membrane magenta --spots green --
 # redo classes, spot counts and preview on cells corrected with angles_3d.py --face-points
 python segment_3d.py path/to/double_pair.czi --membrane magenta --spots green --labels results/pair_7_6_labels.tif \
     --preview-z 50 160 -o results/corrected
+# every time point of a time-lapse: <name>_t00_..., <name>_t01_..., and <name>_times.csv
+python segment_3d.py path/to/timelapse.czi --time all --seed-h 0.03 --seed-smooth 0.7 --tissue-factor 0.5 -o results
 python view_3d.py results/<name>_cell_labels.tif results/<name>_cells.csv   # interactive HTML viewer
 ```
 
@@ -121,6 +143,7 @@ Channels are picked by their display color in ZEN (`--channels magenta green` by
 | `<name>_overview.tif` | Both raw channels plus labels and classes as one ZCYX stack for Fiji / napari |
 | `<name>_preview.png` | Raw vs. segmentation at three z-planes (or `--preview-z`) and one XZ section |
 | `<name>_3d.html` | Interactive 3D mesh viewer (from `view_3d.py`) |
+| `<name>_times.csv` | With `--time`: each time point's acquisition time (s, from the first) |
 
 ### Tuning
 
@@ -141,8 +164,9 @@ Neighboring cells share a membrane, so a cell next to a labeled cell picks up so
 |---|---|---|---|---|
 | Dense tissue, 231 × 512 × 512 | default | 122 | 169 s | 5.3 GB |
 | Two cell pairs, 200 × 488 × 488 | `--membrane magenta --spots green` | 7 (+ 651 spots) | 66 s | 2.9 GB |
+| Time-lapse, 3 × 157 × 488 × 488 | `--time all --seed-h 0.03 --seed-smooth 0.7 --tissue-factor 0.5` | 85, 78, 80 | 272 s | 3.6 GB |
 
-On a 4-core cloud VM. The dense-tissue time excludes reading the .czi; the two-pair time includes it. The dense-tissue result is identical to the preview above and to the run before the `--membrane` mode was added. The dense tissue's cells were not checked against hand-labeled cells. In the two-pair stack, the boundary inside each pair was checked against a hand tracing and corrected (see [Correcting the contact face by hand](#correcting-the-contact-face-by-hand)). Check the preview and the cross-sections, which show the outlines over the raw image.
+On a 4-core cloud VM. The dense-tissue time excludes reading the .czi; the two-pair time includes it. The dense-tissue result is identical to the preview above and to the run before the `--membrane` mode was added. The time-lapse needs more seeds than `1.czi` (with the defaults, 44 cells at the first time point, several of them merged neighbors). The dense tissue's cells were not checked against hand-labeled cells. In the two-pair stack, the boundary inside each pair was checked against a hand tracing and corrected (see [Correcting the contact face by hand](#correcting-the-contact-face-by-hand)). Check the preview and the cross-sections, which show the outlines over the raw image.
 
 ## 2. Cell meshes (`mesh_3d.py`)
 
@@ -241,10 +265,38 @@ How the defaults were chosen, on the same shapes and on the real pairs:
 
 **Limits.** Errors are largest for small cells (6 µm radius) and in planes that contain the z axis, where voxels are coarsest and the optical resolution is coarser still. Smoothing rounds sharp notches a little, so outside angles read about 2° low on average. Real outlines are rougher than these shapes, and the result depends on the segmentation, so check `_sections.png` before using a number.
 
+## 5. Tracking (`track_3d.py`)
+
+```bash
+python segment_3d.py path/to/timelapse.czi --time all -o results
+python track_3d.py results/timelapse --propagate     # or without --propagate: link the separate segmentations
+python mesh_3d.py results/timelapse_t00_tracks.tif -o results/meshes_t00
+python blender/render_cells.py results/meshes_t00/cells.obj --color-by-id -o results/tracks_t00.png
+```
+
+1. **Drift.** The shift of the whole sample between consecutive time points, by cross-correlation of the membrane images (taken from `<name>_tNN_overview.tif`; the cell masks are used if those are missing). Positions are reported as measured and with the drift removed, in the first time point's frame.
+2. **Carry forward** (`--propagate`). From the second time point on, the cells of the time point before, moved by the drift and shrunk to their cores (`--core`, 1.5 µm inside their boundary), seed a watershed on the new membrane image, inside the new cell mask. A cell of the new time point's own segmentation with less than 10 % of its volume under those cores is new (it moved into view) and gets its own seed.
+3. **Link.** Every cell is compared with every cell of the next time point by their overlap (intersection over union, IoU) after the drift is removed. One-to-one links maximize the total IoU (Hungarian algorithm); links below `--min-iou` (0.3) are dropped.
+4. **Events.** An unlinked cell lying mostly (`--min-inside`, 50 %) inside a linked cell of the time point before is a *split* of that cell: a division, or the segmentation cutting a cell in two. The reverse is a *merge*. Other unlinked cells start or end a track (entering or leaving the imaged volume, or lost by the segmentation).
+5. **Check.** With no hand-made tracks to compare with, the first and last time points are also linked directly, and those links are compared with the chain through the time points between.
+
+| File | Contents |
+|---|---|
+| `<name>_tracks.csv` | One row per cell per time point: track, cell id, volume, position as measured and drift-corrected, IoU with the time point before, edge contact, class, parent track |
+| `<name>_track_summary.csv` | One row per track: first and last time point, parent, net displacement, path length, mean speed (µm/min), volume change |
+| `<name>_events.csv` | Splits, merges, starts and ends |
+| `<name>_drift.csv` | Drift per step and in total (µm) |
+| `<name>_tracks.tif`, `<name>_tNN_tracks.tif` | Cells painted with their track id: one T Z Y X stack for Fiji or napari, and one 3D file per time point for `mesh_3d.py` |
+| `<name>_tracks.png` | One z plane per time point colored by track, and each followed cell's path |
+
+`render_cells.py --color-by-id` gives every id a fixed color (the same as in `_tracks.png`), so a tracked cell has the same color in the render of every time point.
+
+**Limits.** Carrying cells forward assumes cells move less than their core depth (1.5 µm) between time points, and it does not find divisions; for faster movement or divisions, link the separate segmentations instead. Speeds from a few time points include segmentation noise, as the two methods' different speeds on the same images show.
+
 ## Tests
 
 ```bash
 poetry run pytest
 ```
 
-Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, mesh closure, orientation and volume, mesh axis order, and merging split cells.
+Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, mesh closure, orientation and volume, mesh axis order, merging split cells, and for tracking: drift recovery, links through drift and movement with shuffled cell ids, split and end events, and carrying cells forward to undo a merged segmentation.
