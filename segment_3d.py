@@ -169,6 +169,18 @@ def foreground_level(sm):
     return float(sm[sm > filters.threshold_otsu(sm)].mean())
 
 
+def combine_channels(chans, spacing, keys, smooth_um=0.4, smoothed=None):
+    """Both channels in one image: the second scaled to the first's brightness, then the brighter of the two.
+
+    So cells labelled in either color are found. `smoothed`: the channels
+    already smoothed by `smooth_um`, if at hand.
+    """
+    sms = smoothed or {k: smooth(chans[k], spacing, smooth_um) for k in keys}
+    scale = foreground_level(sms[keys[0]]) / foreground_level(sms[keys[1]])
+    print(f"Combining channels ({keys[1]} × {scale:.2f} to match {keys[0]})")
+    return np.maximum(chans[keys[0]].astype(np.float32), chans[keys[1]].astype(np.float32) * scale)
+
+
 def segment_cells(img, spacing, p):
     """Seeded 3D watershed of cells from a membrane image."""
     t = time.time()
@@ -550,7 +562,8 @@ def preview(path, chans, spacing, labels, df, keys, zs=None, by_cell=False):
 # ------------------------------------------------------------------------ main
 
 
-def main():
+def options(argv=None):
+    """The command-line options (also for scripts: options(["stack.czi", "--seed-h", "0.03"]))."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("czi", type=Path)
     ap.add_argument("-o", "--out", type=Path, default=Path("results"))
@@ -563,6 +576,11 @@ def main():
     ap.add_argument("--membrane", default=None, metavar="COLOR",
                     help="cut cells from this channel only and treat the stack as separate groups of "
                          "cells (default: merge both channels, dense tissue)")
+    ap.add_argument("--unet", type=Path, default=None, metavar="MODEL",
+                    help="find the cells with a trained 3D U-Net (unet_3d.py, e.g. models/unet3d_synthetic.pt) instead "
+                         "of the seeded watershed on the image; reads --membrane, else both channels combined")
+    ap.add_argument("--unet-seed-h", type=float, default=1.0,
+                    help="with --unet: seed depth, µm of distance to the nearest face (lower splits more)")
     ap.add_argument("--labels", type=Path, default=None,
                     help="cell label volume to use instead of segmenting, e.g. one corrected with "
                          "angles_3d.py --face-points; classes, objects, spots and preview are redone")
@@ -615,13 +633,18 @@ def main():
     ap.add_argument("--contrast", type=float, default=1.3,
                     help="a voxel counts as labelled membrane when it is this many times brighter "
                          "than its surroundings (and above background noise)")
-    p = ap.parse_args()
+    p = ap.parse_args(argv)
     if p.tissue_factor is None:
         p.tissue_factor = 0.6 if p.membrane else 0.35
     if p.seed_h is None:
         p.seed_h = 0.2 if p.membrane else 0.1
     if p.tissue_close is None:
         p.tissue_close = 1.0 if p.membrane else 3.0
+    return p
+
+
+def main():
+    p = options()
 
     if p.time is None:
         segment_time_point(p, 0, p.czi.stem)
@@ -662,15 +685,18 @@ def segment_time_point(p, t, name):
             raise SystemExit(f"{p.labels.name} is {labels.shape}, the image is {chans[keys[0]].shape}")
         print(f"Using the cells in {p.labels.name}: {len(np.unique(labels)) - 1}")
         tissue = labels > 0
+    elif p.unet:
+        import unet_3d
+
+        image = chans[p.membrane] if p.membrane else combine_channels(chans, spacing, keys, p.smooth, sms)
+        print(f"Segmenting cells with the 3D U-Net in {p.unet}")
+        labels, tissue = unet_3d.segment(image, spacing, p.unet, p.min_volume, p.unet_seed_h)
+        del image
     elif p.membrane:
         print(f"Segmenting cell groups from {p.membrane}")
         labels, tissue = segment_cell_groups(chans[p.membrane], spacing, p)
     else:
-        # Match brightness, then merge so cells labelled in either color are found.
-        levels = {k: foreground_level(sms[k]) for k in keys}
-        scale = levels[keys[0]] / levels[keys[1]]
-        print(f"Combining channels ({keys[1]} × {scale:.2f} to match {keys[0]})")
-        combined = np.maximum(chans[keys[0]].astype(np.float32), chans[keys[1]].astype(np.float32) * scale)
+        combined = combine_channels(chans, spacing, keys, p.smooth, sms)
         print("Segmenting cells")
         labels, tissue = segment_cells(combined, spacing, p)
         del combined

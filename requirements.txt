@@ -8,3 +8,4 @@ pandas
 matplotlib
 plotly
 trimesh>=4.0
+# optional, for the 3D U-Net (unet_3d.py): torch (pip install torch, or the build for your GPU)
