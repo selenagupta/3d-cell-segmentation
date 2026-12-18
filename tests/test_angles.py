@@ -27,7 +27,19 @@ def test_doublet_junction_angles(radius, distance):
     assert np.abs(out - outside).max() < 8
     assert np.abs(ins - inside).mean() < 3
     # The three angles at a junction add up to 360°.
-    assert np.abs(t[["top_closure_error", "bottom_closure_error"]].to_numpy()).max() < 1
+    for side in ("top", "bottom"):
+        total = t[[f"{side}_angle_in_i", f"{side}_angle_in_j", f"{side}_angle_outside"]].sum(axis=1)
+        assert np.allclose(total, 360, atol=0.03)  # table values are rounded to 0.01°
+
+
+def test_junction_sectors_add_up_and_allow_a_ridge():
+    def unit(deg):
+        return np.array([np.cos(np.radians(deg)), np.sin(np.radians(deg))])
+    # Ordinary junction: face down, free outlines left and right and a bit up.
+    assert np.allclose(A.junction_sectors(unit(-90), unit(170), unit(10)), (100, 100, 160))
+    # Junction on a ridge: both free outlines slope down, so outside is over 180°.
+    a_i, a_j, out = A.junction_sectors(unit(-95), unit(-165), unit(-40))
+    assert np.allclose((a_i, a_j, out), (70, 55, 235))
 
 
 def test_axis_points_from_cell_i_to_cell_j():

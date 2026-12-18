@@ -9,6 +9,12 @@ Runs inside Blender or with the `bpy` module (pip install bpy):
     python blender/render_cells.py results/pair_87_111_cell_*.stl \\
         --frame results/pair_87_111_frame.json -o results/pair_87_111.png
 
+    # chosen cells in their own colors, the rest gray and see-through, with the
+    # spots that segment_3d.py --spots found drawn as small spheres
+    python blender/render_cells.py results/meshes/cells.obj --color 3,4=#E69F00 \\
+        --color 6,7=#56B4E9 --others "#808080" --alpha 0.45 \\
+        --spots results/x_green_spots.csv -o results/x_render.png
+
 With --frame, two images are written: `<out>_thin_view.png` looks straight at
 the thin cutting plane (like a sagittal view) and `<out>_wide_view.png` at the
 wide one (like a dorsal view), with the pair axis running left to right.
@@ -17,12 +23,15 @@ to also save the scene. 1 Blender unit = 1 µm; z is depth into the stack.
 """
 
 import argparse
+import csv
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 import bpy
+import bmesh  # after bpy: the pip bpy module registers bmesh on import
 from mathutils import Matrix, Vector
 
 CLASS_COLORS = {
@@ -45,15 +54,44 @@ def parse_args():
     ap.add_argument("--samples", type=int, default=32, help="Cycles samples")
     ap.add_argument("--view", type=float, nargs=2, default=[35.0, 50.0], metavar=("ELEV", "AZIM"),
                     help="without --frame: camera elevation and azimuth in degrees")
+    ap.add_argument("--color", action="append", default=[], metavar="IDS=HEX",
+                    help="draw these cell ids in this color, e.g. 3,4=#E69F00 (repeatable)")
+    ap.add_argument("--others", metavar="HEX", help="color for cells not named by --color "
+                                                    "(default: their two-color class)")
+    ap.add_argument("--alpha", type=float, default=1.0, help="opacity of the cells (1 = solid)")
+    ap.add_argument("--spots", type=Path, help="spots CSV from segment_3d.py --spots: drawn as spheres")
+    ap.add_argument("--spot-radius", type=float, default=0.3, help="sphere radius, µm")
+    ap.add_argument("--spot-color", default="#33FF4D", metavar="HEX")
     return ap.parse_args(argv)
 
 
-def material(name, rgba):
+def hex_rgba(text):
+    h = text.lstrip("#")
+    # Blender colors are linear; convert from sRGB so the hex code looks as written.
+    srgb = [int(h[k:k + 2], 16) / 255 for k in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+    return (*lin, 1.0)
+
+
+def color_rules(p):
+    rules = {}
+    for item in p.color:
+        ids, hexcode = item.split("=")
+        for i in ids.split(","):
+            rules[int(i)] = (f"color_{hexcode.lstrip('#')}", hex_rgba(hexcode))
+    return rules
+
+
+def material(name, rgba, alpha=1.0, emission=0.0):
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes["Principled BSDF"]
     bsdf.inputs["Base Color"].default_value = rgba
     bsdf.inputs["Roughness"].default_value = 0.5
+    bsdf.inputs["Alpha"].default_value = alpha
+    if emission:
+        bsdf.inputs["Emission Color"].default_value = rgba
+        bsdf.inputs["Emission Strength"].default_value = emission
     return mat
 
 
@@ -64,7 +102,7 @@ def class_color(obj_name):
     return "green_only", GREEN  # single-cell STLs: the pair is drawn green
 
 
-def import_meshes(paths):
+def import_meshes(paths, p):
     for path in paths:
         if path.suffix.lower() == ".stl":
             bpy.ops.wm.stl_import(filepath=str(path))
@@ -72,13 +110,40 @@ def import_meshes(paths):
             # Keep the file's axes: x, y in the image plane, z along the stack.
             bpy.ops.wm.obj_import(filepath=str(path), forward_axis="Y", up_axis="Z")
     cells = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    rules = color_rules(p)
     for o in cells:
         key, rgba = class_color(o.name)
+        m = re.search(r"cell_(\d+)", o.name)
+        cid = int(m.group(1)) if m else None
+        if cid in rules:
+            key, rgba = rules[cid]
+        elif p.others:
+            key, rgba = "others", hex_rgba(p.others)
         o.data.materials.clear()
-        o.data.materials.append(material(key, rgba))
+        o.data.materials.append(material(key, rgba, p.alpha))
         for poly in o.data.polygons:
             poly.use_smooth = True
     return cells
+
+
+def add_spots(path, radius, rgba):
+    """All spots as one mesh of small icospheres at their (x, y, z) positions in µm."""
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    bm = bmesh.new()
+    for r in rows:
+        at = Matrix.Translation((float(r["x_um"]), float(r["y_um"]), float(r["z_um"])))
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=radius, matrix=at)
+    mesh = bpy.data.meshes.new("spots")
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("spots", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.data.materials.append(material("spots", rgba, 1.0, emission=2.0))
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    print(f"{len(rows)} spots from {path.name}")
+    return obj
 
 
 def vertices(cells):
@@ -147,8 +212,10 @@ def render(scene, path):
 def main():
     p = parse_args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    cells = import_meshes(p.meshes)
+    cells = import_meshes(p.meshes, p)
     center, radius = bounds(cells)
+    if p.spots:
+        add_spots(p.spots, p.spot_radius, hex_rgba(p.spot_color))
     scene, cam, sun = setup_scene(p)
     out = p.out or p.meshes[0].with_name(p.meshes[0].stem + "_render.png")
 

@@ -19,7 +19,10 @@ is measured on the 2D cell outlines in those planes:
   measured inside the cell (180° for a rounded end).
 - **Contact-face curvature** (1 per plane). A circle fitted to the cell:cell
   boundary between the two junctions: radius, curvature (1/radius), the arc's
-  central angle, and which cell it bulges into.
+  central angle, and which cell it bulges into. Also the sagitta (how far the
+  face bows off the straight line between its ends) and the circle's fit
+  residual; a face that crosses that line by over 0.2 µm on both sides is
+  reported as S-shaped instead of bulging into one cell.
 
     python angles_3d.py results/1_cell_labels.tif --pair 87 111
     python angles_3d.py results/11_cell_labels.tif --pair 55+67 62   # 55+67: one cell split in two
@@ -36,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import trimesh
+from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
 # ---------------------------------------------------------------- 3D: planes
@@ -147,14 +151,27 @@ def largest_loop(lines):
 
 
 def fit_circle(q, max_radius=np.inf):
-    """Algebraic (Kasa) circle fit. Returns (center, radius); (None, inf) if nearly straight."""
+    """Geometric circle fit (least squares on distance to the circle).
+
+    Returns (center, radius); (None, inf) if the points are nearly straight.
+    Starts from the algebraic (Kasa) fit, which alone is biased towards small
+    radii on short, noisy arcs such as a contact face that wiggles.
+    """
     design = np.column_stack([q, np.ones(len(q))])
     (d, e, f), *_ = np.linalg.lstsq(design, -(q ** 2).sum(1), rcond=None)
     center = -np.array([d, e]) / 2
     r2 = center @ center - f
-    if 0 < r2 < max_radius ** 2:
-        return center, float(np.sqrt(r2))
-    return None, np.inf
+    if not 0 < r2 < max_radius ** 2:
+        return None, np.inf
+
+    def resid(c):
+        return np.linalg.norm(q - c, axis=1) - np.linalg.norm(q - c, axis=1).mean()
+
+    center = least_squares(resid, center, x_scale="jac").x
+    radius = float(np.linalg.norm(q - center, axis=1).mean())
+    if radius >= max_radius:
+        return None, np.inf
+    return center, radius
 
 
 def arc_length(pts):
@@ -188,6 +205,24 @@ def branch_tangent(pts, skip, reach):
 
 def angle_between(a, b):
     return float(np.degrees(np.arccos(np.clip(a @ b, -1, 1))))
+
+
+def junction_sectors(t_face, t_i, t_j):
+    """The three angles around a junction, which always add up to 360°.
+
+    Inside cell i is the sector from the face tangent to outline i's tangent
+    that does not contain outline j's tangent; likewise for cell j; the rest
+    is outside. Unlike the plain angle between two tangents, a sector can
+    exceed 180°, e.g. outside a junction that sits on a ridge of the outline.
+    """
+    f, ti, tj = (np.degrees(np.arctan2(t[1], t[0])) for t in (t_face, t_i, t_j))
+
+    def ccw(a, b):
+        return float((b - a) % 360.0)
+
+    if ccw(f, ti) < ccw(f, tj):
+        return ccw(f, ti), ccw(tj, f), ccw(ti, tj)
+    return ccw(ti, f), ccw(f, tj), ccw(tj, ti)
 
 
 def walk(loop, start, step, length, ds):
@@ -235,9 +270,9 @@ def measure_section(li, lj, tol=0.1, ds=0.05, skip=0.5, reach=5.0):
         if any(f is None for f in fits):
             raise ValueError("a junction branch is too short to fit")
         (t_face, _), (t_i, r_i), (t_j, r_j) = fits
-        a_i, a_j, a_out = angle_between(t_face, t_i), angle_between(t_face, t_j), angle_between(t_i, t_j)
+        a_i, a_j, a_out = junction_sectors(t_face, t_i, t_j)
         junctions.append(dict(point=junction, angle_in_i=a_i, angle_in_j=a_j, angle_outside=a_out,
-                              closure_error=a_i + a_j + a_out - 360.0, radius_free_i=r_i, radius_free_j=r_j,
+                              radius_free_i=r_i, radius_free_j=r_j,
                               tangents=(t_face, t_i, t_j)))
     junctions.sort(key=lambda d: -d["point"][1])  # top first
 
@@ -270,8 +305,20 @@ def measure_section(li, lj, tol=0.1, ds=0.05, skip=0.5, reach=5.0):
         # An arc bulges away from its circle's center: into j if the center is on i's side.
         mid = face_pts[len(face_pts) // 2]
         bulge = "into j" if (center - mid)[0] < 0 else "into i"
+    # Model-free checks: how far the face bows off its chord (sagitta) and
+    # how well the circle fits. A face that crosses its chord by more than
+    # 0.2 µm on both sides is S-shaped; one circle does not describe it.
+    along = (face_pts[-1] - face_pts[0]) / max(chord, 1e-9)
+    off = (face_pts - face_pts[0]) @ np.array([-along[1], along[0]])
+    sagitta = float(np.abs(off).max())
+    if center is not None:
+        rms = float(np.sqrt(np.mean((np.linalg.norm(inner - center, axis=1) - radius) ** 2)))
+    else:
+        rms = float(np.sqrt(np.mean(((inner - face_pts[0]) @ np.array([-along[1], along[0]])) ** 2)))
+    if off.max() > 0.2 and off.min() < -0.2:
+        bulge = "S-shaped"
     face = dict(points=face_pts, chord_um=chord, radius_um=radius, curvature_per_um=curvature,
-                arc_deg=arc_deg, bulge=bulge, center=center)
+                arc_deg=arc_deg, bulge=bulge, center=center, sagitta_um=sagitta, fit_rms_um=rms)
     return dict(junctions=junctions, tips=tips, face=face, outline_i=ci, outline_j=cj)
 
 
@@ -297,7 +344,7 @@ def table(i, j, results):
     for name, r in results.items():
         row = dict(cell_i=i, cell_j=j, plane=name)
         for pos, jn in zip(("top", "bottom"), r["junctions"]):
-            for key in ("angle_in_i", "angle_in_j", "angle_outside", "closure_error",
+            for key in ("angle_in_i", "angle_in_j", "angle_outside",
                         "radius_free_i", "radius_free_j"):
                 row[f"{pos}_{key}"] = round(jn[key], 2)
         row["tip_i_angle"] = round(r["tips"][0]["angle"], 2)
@@ -305,12 +352,27 @@ def table(i, j, results):
         f = r["face"]
         row.update(face_chord_um=round(f["chord_um"], 2), face_radius_um=round(f["radius_um"], 2),
                    face_curvature_per_um=round(f["curvature_per_um"], 4), face_arc_deg=round(f["arc_deg"], 2),
+                   face_sagitta_um=round(f["sagitta_um"], 3), face_fit_rms_um=round(f["fit_rms_um"], 3),
                    face_bulge=f["bulge"])
         rows.append(row)
     return pd.DataFrame(rows)
 
 
-def plot(results, i, j, path, ray=3.0):
+def plane_image(volume, spacing, frame, plane, half=30.0, step=0.1):
+    """The image volume (z, y, x) resampled in one cutting plane, in the plot's (u, v) µm."""
+    from scipy import ndimage as ndi
+
+    o, u, v = (np.asarray(frame[k]) for k in ("origin", "axis", plane))
+    grid = np.arange(-half, half + step / 2, step)
+    U, V = np.meshgrid(grid, grid)
+    xyz = o + U[..., None] * u + V[..., None] * v
+    idx = [xyz[..., 2] / spacing[0], xyz[..., 1] / spacing[1], xyz[..., 0] / spacing[2]]
+    img = ndi.map_coordinates(volume.astype(np.float32), idx, order=1, cval=np.nan)
+    return img, (-half, half, -half, half)
+
+
+def plot(results, i, j, path, ray=3.0, images=None):
+    """Outlines, tangents and angles per plane; `images` = {plane: (2D image, extent)} underneath."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -318,6 +380,12 @@ def plot(results, i, j, path, ray=3.0):
     fig, axes = plt.subplots(1, len(results), figsize=(6.5 * len(results), 5.5), facecolor="black")
     for ax, (name, r) in zip(np.atleast_1d(axes), results.items()):
         ax.set_facecolor("black")
+        if images and name in images:
+            img, extent = images[name]
+            ok = np.isfinite(img)
+            lo, hi = np.percentile(img[ok], [1, 99.7]) if ok.any() else (0, 1)
+            ax.imshow(np.where(ok, img, lo), extent=extent, origin="lower", cmap="gray",
+                      vmin=lo, vmax=hi, interpolation="bilinear")
         for loop in (r["outline_i"], r["outline_j"]):
             closed = np.vstack([loop, loop[:1]])
             ax.plot(closed[:, 0], closed[:, 1], color="#3cdc50", lw=1.2)
@@ -341,11 +409,19 @@ def plot(results, i, j, path, ray=3.0):
             ax.annotate(f"{tip['angle']:.0f}°", p, (dx * 22, 0), textcoords="offset points", color="white",
                         fontsize=8, ha="center", va="center")
         into = {"into i": f"into {i}", "into j": f"into {j}"}.get(f["bulge"], f["bulge"])
-        desc = (f"R = {f['radius_um']:.1f} µm, arc {f['arc_deg']:.0f}°, bulges {into}"
-                if f["bulge"] != "flat" else "flat")
+        if f["bulge"] == "flat":
+            desc = "flat"
+        elif f["bulge"] == "S-shaped":
+            desc = f"S-shaped (bows up to {f['sagitta_um']:.1f} µm off straight)"
+        else:
+            desc = f"R = {f['radius_um']:.1f} µm, arc {f['arc_deg']:.0f}°, bulges {into}"
         ax.set_title(f"{name} plane: cell {i} (left) | cell {j} (right)\ncontact face {desc}",
                      color="white", fontsize=10)
         ax.set_aspect("equal")
+        pts = np.vstack([r["outline_i"], r["outline_j"]])
+        lo, hi = pts.min(0) - 3, pts.max(0) + 3
+        ax.set_xlim(lo[0], hi[0])
+        ax.set_ylim(lo[1], hi[1])
         ax.tick_params(colors="gray")
         ax.set_xlabel("µm along pair axis", color="gray")
     fig.tight_layout()
@@ -379,6 +455,9 @@ def main():
     ap.add_argument("--smooth", type=int, default=300, help="Taubin smoothing iterations for the meshes")
     ap.add_argument("--skip", type=float, default=0.5, help="outline length ignored next to each corner, µm")
     ap.add_argument("--reach", type=float, default=5.0, help="outline length fitted at each corner, µm")
+    ap.add_argument("--image", type=Path,
+                    help="ImageJ TIFF to draw under the outlines, e.g. <name>_overview.tif from segment_3d.py")
+    ap.add_argument("--channel", type=int, default=0, help="channel of --image to draw (default: 0)")
     ap.add_argument("-o", "--out", type=Path, help="output folder (default: next to the labels)")
     p = ap.parse_args()
 
@@ -400,10 +479,18 @@ def main():
         {k: np.round(v, 5).tolist() for k, v in frame.items()}, indent=1))
     df = table(*names, results)
     df.to_csv(out / f"{stem}_angles.csv", index=False)
-    plot(results, *names, out / f"{stem}_sections.png")
+    images = None
+    if p.image:
+        import tifffile
+
+        vol = tifffile.imread(p.image)
+        if vol.ndim == 4:  # Z, C, Y, X
+            vol = vol[:, p.channel]
+        images = {k: plane_image(vol, spacing, frame, k) for k in results}
+    plot(results, *names, out / f"{stem}_sections.png", images=images)
     cols = ["plane", "top_angle_in_i", "top_angle_in_j", "bottom_angle_in_i", "bottom_angle_in_j",
             "tip_i_angle", "tip_j_angle",
-            "face_radius_um", "face_arc_deg", "face_bulge"]
+            "face_radius_um", "face_arc_deg", "face_sagitta_um", "face_bulge"]
     print(df[cols].to_string(index=False))
     print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl")
 
