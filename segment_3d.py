@@ -62,8 +62,8 @@ CLASS_NAMES = {1: "A only", 2: "B only", 3: "both", 4: "neither"}
 # --------------------------------------------------------------------------- I/O
 
 
-def read_czi(path):
-    """Return {color_name: zyx array}, voxel size (z, y, x) in µm, channel info."""
+def read_czi(path, t=0):
+    """Return {color_name: zyx array} of time point `t`, voxel size (z, y, x) in µm, channel info."""
     with czifile.CziFile(path) as czi:
         root = ET.fromstring(czi.metadata())
 
@@ -102,11 +102,24 @@ def read_czi(path):
         out = {lab: np.zeros((nz, ny, nx), entries[0].dtype) for lab in wanted.values()}
         for e in entries:
             st = dict(zip(e.dims, e.start))
-            if st.get("C", 0) not in wanted or st.get("H", 0) or st.get("T", 0):
+            if st.get("C", 0) not in wanted or st.get("H", 0) or st.get("T", 0) != t:
                 continue
             img = e.asimage(czi).asarray().reshape(ny, nx)
             out[wanted[st.get("C", 0)]][st.get("Z", 0)] = img
     return out, spacing, use
+
+
+def czi_times(path):
+    """Acquisition time of every time point, in seconds from the first (0, 1, 2... if not stored)."""
+    with czifile.CziFile(path) as czi:
+        n = 1 + max(dict(zip(e.dims, e.start)).get("T", 0) for e in czi.filtered_subblock_directory)
+        stamps = None
+        for att in czi.attachments():
+            if att.attachment_entry.name == "TimeStamps":
+                stamps = np.asarray(att.data(), float)
+    if stamps is None or len(stamps) != n:
+        return np.arange(n, dtype=float)
+    return stamps - stamps[0]
 
 
 def color_label(hex_color):
@@ -154,6 +167,18 @@ def smooth(img, spacing, sigma_um):
 def foreground_level(sm):
     """Mean intensity of the voxels above Otsu: a robust 'how bright is signal'."""
     return float(sm[sm > filters.threshold_otsu(sm)].mean())
+
+
+def combine_channels(chans, spacing, keys, smooth_um=0.4, smoothed=None):
+    """Both channels in one image: the second scaled to the first's brightness, then the brighter of the two.
+
+    So cells labelled in either color are found. `smoothed`: the channels
+    already smoothed by `smooth_um`, if at hand.
+    """
+    sms = smoothed or {k: smooth(chans[k], spacing, smooth_um) for k in keys}
+    scale = foreground_level(sms[keys[0]]) / foreground_level(sms[keys[1]])
+    print(f"Combining channels ({keys[1]} × {scale:.2f} to match {keys[0]})")
+    return np.maximum(chans[keys[0]].astype(np.float32), chans[keys[1]].astype(np.float32) * scale)
 
 
 def segment_cells(img, spacing, p):
@@ -537,7 +562,8 @@ def preview(path, chans, spacing, labels, df, keys, zs=None, by_cell=False):
 # ------------------------------------------------------------------------ main
 
 
-def main():
+def options(argv=None):
+    """The command-line options (also for scripts: options(["stack.czi", "--seed-h", "0.03"]))."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("czi", type=Path)
     ap.add_argument("-o", "--out", type=Path, default=Path("results"))
@@ -550,6 +576,11 @@ def main():
     ap.add_argument("--membrane", default=None, metavar="COLOR",
                     help="cut cells from this channel only and treat the stack as separate groups of "
                          "cells (default: merge both channels, dense tissue)")
+    ap.add_argument("--unet", type=Path, default=None, metavar="MODEL",
+                    help="find the cells with a trained 3D U-Net (unet_3d.py, e.g. models/unet3d_synthetic.pt) instead "
+                         "of the seeded watershed on the image; reads --membrane, else both channels combined")
+    ap.add_argument("--unet-seed-h", type=float, default=1.0,
+                    help="with --unet: seed depth, µm of distance to the nearest face (lower splits more)")
     ap.add_argument("--labels", type=Path, default=None,
                     help="cell label volume to use instead of segmenting, e.g. one corrected with "
                          "angles_3d.py --face-points; classes, objects, spots and preview are redone")
@@ -588,6 +619,9 @@ def main():
                     help="spot threshold: median + k × MAD of the band-passed spot channel inside cells")
     ap.add_argument("--spot-min-voxels", type=int, default=4, help="smallest spot kept, voxels")
     ap.add_argument("--min-object", type=float, default=5.0, help="smallest per-channel object kept, µm³")
+    ap.add_argument("--time", nargs="+", default=None, metavar="T",
+                    help="time points to segment, from 0, or 'all'; each gets its own outputs "
+                         "(<name>_t00_...) and <name>_times.csv lists their times (default: the first only)")
     ap.add_argument("--preview-z", type=int, nargs="+", default=None, metavar="Z",
                     help="z planes shown in the preview (default: at 30, 50 and 70 %% depth)")
     ap.add_argument("--threshold-a", type=float, default=None, help="fixed threshold for channel A")
@@ -599,17 +633,39 @@ def main():
     ap.add_argument("--contrast", type=float, default=1.3,
                     help="a voxel counts as labelled membrane when it is this many times brighter "
                          "than its surroundings (and above background noise)")
-    p = ap.parse_args()
+    p = ap.parse_args(argv)
     if p.tissue_factor is None:
         p.tissue_factor = 0.6 if p.membrane else 0.35
     if p.seed_h is None:
         p.seed_h = 0.2 if p.membrane else 0.1
     if p.tissue_close is None:
         p.tissue_close = 1.0 if p.membrane else 3.0
+    return p
 
+
+def main():
+    p = options()
+
+    if p.time is None:
+        segment_time_point(p, 0, p.czi.stem)
+        return
+    times = czi_times(p.czi)
+    use = range(len(times)) if p.time == ["all"] else [int(x) for x in p.time]
+    if any(not 0 <= t < len(times) for t in use):
+        raise SystemExit(f"{p.czi.name} has time points 0 to {len(times) - 1}")
+    p.out.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(dict(t=list(use), time_s=np.round(times[list(use)], 3))).to_csv(
+        p.out / f"{p.czi.stem}_times.csv", index=False)
+    for t in use:
+        print(f"=== time point {t} ({times[t]:.0f} s)")
+        segment_time_point(p, t, f"{p.czi.stem}_t{t:02d}")
+
+
+def segment_time_point(p, t, name):
+    """Segment one time point of p.czi and write its outputs under `name`."""
     t0 = time.time()
     print(f"Reading {p.czi.name}")
-    chans, spacing, info = read_czi(p.czi)
+    chans, spacing, info = read_czi(p.czi, t)
     for c in info:
         print(f"  using C{c['index']} {c['name']} ({c['type'] or 'fluorescence'}) as '{c['label']}'")
     print(f"  shape {next(iter(chans.values())).shape} (z, y, x), voxel {tuple(round(s, 4) for s in spacing)} µm")
@@ -629,15 +685,18 @@ def main():
             raise SystemExit(f"{p.labels.name} is {labels.shape}, the image is {chans[keys[0]].shape}")
         print(f"Using the cells in {p.labels.name}: {len(np.unique(labels)) - 1}")
         tissue = labels > 0
+    elif p.unet:
+        import unet_3d
+
+        image = chans[p.membrane] if p.membrane else combine_channels(chans, spacing, keys, p.smooth, sms)
+        print(f"Segmenting cells with the 3D U-Net in {p.unet}")
+        labels, tissue = unet_3d.segment(image, spacing, p.unet, p.min_volume, p.unet_seed_h)
+        del image
     elif p.membrane:
         print(f"Segmenting cell groups from {p.membrane}")
         labels, tissue = segment_cell_groups(chans[p.membrane], spacing, p)
     else:
-        # Match brightness, then merge so cells labelled in either color are found.
-        levels = {k: foreground_level(sms[k]) for k in keys}
-        scale = levels[keys[0]] / levels[keys[1]]
-        print(f"Combining channels ({keys[1]} × {scale:.2f} to match {keys[0]})")
-        combined = np.maximum(chans[keys[0]].astype(np.float32), chans[keys[1]].astype(np.float32) * scale)
+        combined = combine_channels(chans, spacing, keys, p.smooth, sms)
         print("Segmenting cells")
         labels, tissue = segment_cells(combined, spacing, p)
         del combined
@@ -653,7 +712,6 @@ def main():
     df = score_cells(labels, chans, membranes, keys, spacing, p)
     print("  cell classes:", df["class"].value_counts().to_dict())
 
-    name = p.czi.stem
     if p.spots:
         print(f"Finding {p.spots} spots")
         spots = find_spots(chans[p.spots], labels, spacing, p)

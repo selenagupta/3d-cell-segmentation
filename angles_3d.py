@@ -16,7 +16,8 @@ is measured on the 2D cell outlines in those planes:
   inside cell i, inside cell j, and outside (between the two free outlines).
 - **Tip angles** (2 per plane). At each cell's far end (its outermost point
   along the pair axis), the angle between the outline's two sides there,
-  measured inside the cell (180° for a rounded end).
+  measured inside the cell (180° for a rounded end), and the outline's
+  curvature there (circle fit; negative for a dented end).
 - **Contact-face curvature** (1 per plane). A circle fitted to the cell:cell
   boundary between the two junctions: radius, curvature (1/radius), the arc's
   central angle, and which cell it bulges into. Also the sagitta (how far the
@@ -287,15 +288,20 @@ def measure_section(li, lj, tol=0.1, ds=0.05, skip=0.5, reach=5.0):
 
     # Tips: each cell's far end, its outermost point along the pair axis (as in
     # a side view with the pair lying horizontally); the angle there is between
-    # the outline's two sides.
+    # the outline's two sides. The outline's curvature there comes from a circle
+    # fitted to `reach` µm on either side: positive where the end is rounded
+    # outwards (circle center inside the cell), negative where it is dented.
     tips = []
     for loop, sign in ((ci, -1), (cj, 1)):
         k = int(np.argmax(sign * loop[:, 0]))
         sides = [branch_tangent(walk(loop, k, s_, reach, ds), skip, reach) for s_ in (1, -1)]
         if any(f is None for f in sides):
             raise ValueError("a tip is too short to fit")
+        near = np.vstack([walk(loop, k, -1, reach, ds)[::-1], walk(loop, k, 1, reach, ds)[1:]])
+        center, radius = fit_circle(near, max_radius=1e4)
+        curvature = 0.0 if center is None else float(np.sign(-sign * (center - loop[k])[0]) / radius)
         tips.append(dict(point=loop[k], angle=angle_between(sides[0][0], sides[1][0]),
-                         tangents=(sides[0][0], sides[1][0])))
+                         tangents=(sides[0][0], sides[1][0]), radius_um=radius, curvature_per_um=curvature))
 
     # Contact-face curvature, from the face points away from both junctions.
     face_pts = ci[face_idx]
@@ -358,6 +364,10 @@ def table(i, j, results):
                 row[f"{pos}_{key}"] = round(jn[key], 2)
         row["tip_i_angle"] = round(r["tips"][0]["angle"], 2)
         row["tip_j_angle"] = round(r["tips"][1]["angle"], 2)
+        row["tip_i_radius_um"] = round(r["tips"][0]["radius_um"], 2)
+        row["tip_j_radius_um"] = round(r["tips"][1]["radius_um"], 2)
+        row["tip_i_curvature_per_um"] = round(r["tips"][0]["curvature_per_um"], 4)
+        row["tip_j_curvature_per_um"] = round(r["tips"][1]["curvature_per_um"], 4)
         f = r["face"]
         row.update(face_chord_um=round(f["chord_um"], 2), face_radius_um=round(f["radius_um"], 2),
                    face_curvature_per_um=round(f["curvature_per_um"], 4), face_arc_deg=round(f["arc_deg"], 2),
@@ -365,6 +375,24 @@ def table(i, j, results):
                    face_bulge=f["bulge"])
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def section_labels(result, px=0.05, pad=1.0):
+    """One plane's two cell outlines drawn as a 2D label image (cell i = 1, cell j = 2).
+
+    Columns run along u (cell i on the left), rows down v (the top junction is
+    near the top), at `px` µm per pixel: the input for fiji/pair_angles.ijm.
+    """
+    from skimage.draw import polygon
+
+    li, lj = result["outline_i"], result["outline_j"]
+    pts = np.vstack([li, lj])
+    (u0, v0), (u1, v1) = pts.min(0) - pad, pts.max(0) + pad
+    img = np.zeros((int(np.ceil((v1 - v0) / px)), int(np.ceil((u1 - u0) / px))), np.uint8)
+    for k, loop in ((1, li), (2, lj)):
+        rr, cc = polygon((v1 - loop[:, 1]) / px, (loop[:, 0] - u0) / px, img.shape)
+        img[rr, cc] = k
+    return img
 
 
 def plane_image(volume, spacing, frame, plane, half=30.0, step=0.1):
@@ -530,6 +558,8 @@ def main():
     ap.add_argument("--image", type=Path,
                     help="ImageJ TIFF to draw under the outlines, e.g. <name>_overview.tif from segment_3d.py")
     ap.add_argument("--channel", type=int, default=0, help="channel of --image to draw (default: 0)")
+    ap.add_argument("--section-tifs", action="store_true",
+                    help="also write each plane's outlines as a 2D label image, for fiji/pair_angles.ijm")
     ap.add_argument("-o", "--out", type=Path, help="output folder (default: next to the labels)")
     p = ap.parse_args()
 
@@ -568,6 +598,12 @@ def main():
         tifffile.imwrite(out / f"{stem}_labels.tif", relabeled, imagej=True, compression="zlib",
                          resolution=(1 / spacing[2], 1 / spacing[1]),
                          metadata=dict(spacing=spacing[0], unit="um", axes="ZYX"))
+    if p.section_tifs:
+        import tifffile
+
+        for name, r in results.items():
+            tifffile.imwrite(out / f"{stem}_{name}_section.tif", section_labels(r), imagej=True,
+                             resolution=(1 / 0.05, 1 / 0.05), metadata=dict(unit="um"))
     images = None
     if p.image:
         import tifffile
@@ -581,7 +617,8 @@ def main():
             "tip_i_angle", "tip_j_angle",
             "face_radius_um", "face_arc_deg", "face_sagitta_um", "face_bulge"]
     print(df[cols].to_string(index=False))
-    extra = ", _labels.tif" if p.face_points else ""
+    extra = (", _labels.tif" if p.face_points else "") + (", _thin_section.tif, _wide_section.tif"
+                                                          if p.section_tifs else "")
     print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl{extra}")
 
 

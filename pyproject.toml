@@ -1,7 +1,7 @@
 [project]
 name = "3d-cell-segmentation"
 version = "0.2.0"
-description = "3D cell segmentation of two-color z-stacks, cell meshes, and contact angles of a cell pair from 2D cross-sections"
+description = "3D cell segmentation of two-color z-stacks (seeded watershed or a 3D U-Net), cell meshes, contact angles, tensions and pressures of a cell pair"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -23,6 +23,14 @@ package-mode = false
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0"
+
+# The 3D U-Net (unet_3d.py): poetry install --with dl. Or pip install torch from the
+# PyTorch index for your hardware (CPU or a CUDA version), as the Dockerfile does.
+[tool.poetry.group.dl]
+optional = true
+
+[tool.poetry.group.dl.dependencies]
+torch = ">=2.5"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
