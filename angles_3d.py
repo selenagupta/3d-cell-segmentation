@@ -25,7 +25,8 @@ is measured on the 2D cell outlines in those planes:
   reported as S-shaped instead of bulging into one cell.
 
     python angles_3d.py results/1_cell_labels.tif --pair 87 111
-    python angles_3d.py results/11_cell_labels.tif --pair 55+67 62   # 55+67: one cell split in two
+    python angles_3d.py results/double_pair_cell_labels.tif --pair 7 6 --image results/double_pair_overview.tif
+    python angles_3d.py results/<name>_cell_labels.tif --pair 55+67 62   # 55+67: one cell split in two
 
 Writes `pair_<i>_<j>_angles.csv` (one row per plane), `pair_<i>_<j>_sections.png`
 (both outlines with every measurement drawn on), the two cell meshes (STL) and

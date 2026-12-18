@@ -1,23 +1,87 @@
 # 3D cell segmentation
 
-3D cell segmentation of two-color Zeiss `.czi` z-stacks in Python, followed by surface meshes, Blender renders, and contact angles of a touching cell pair measured on 2D cross-sections.
+3D segmentation of two-color Zeiss `.czi` z-stacks in Python (intensity thresholds, binary morphology and seeded 3D watershed), followed by surface meshes, Blender renders, and the contact angles and contact-face curvature of touching cell pairs, measured on 2D cross-sections.
 
-![Raw two-color slices next to the color-coded segmentation](docs/example_preview.png)
+One pipeline, two kinds of data: a dense tissue where both colors mark membranes, and separate cell pairs where one color marks membranes and the other marks small proteins.
+
+| | Dense tissue (`1.czi`) | Two cell pairs (double-pair stack) |
+|---|---|---|
+| Sample | about 120 tightly packed cells | two touching cell pairs (z 1–120 and z 130–200), attached to non-migratory cells that show how the animal is oriented |
+| Magenta channel | membranes of every cell | membranes, used for the cell contacts |
+| Green channel | membranes of a subset of cells | small proteins, seen as bright spots |
+| Acquisition | raw Airyscan, 8-bit, 231 × 512 × 512, 0.29 × 0.21 × 0.21 µm voxels | processed Airyscan, 16-bit, 200 × 488 × 488, 0.24 × 0.14 × 0.14 µm voxels |
+| Command | `segment_3d.py 1.czi` | `segment_3d.py double_pair.czi --membrane magenta --spots green` |
+| Result | 122 cells: 105 magenta only, 8 green only, 9 neither | 7 cells: both pairs split into their two cells, plus the non-migratory cells; 651 green spots assigned to cells |
+| Measured pair | cells 87 + 111 | cells 4 + 3 and cells 7 + 6 |
+
+The image files are not in the repository (4.0 GB and 191 MB).
 
 ## Pipeline
 
 ```
-.czi z-stack ──► segment_3d.py ──► 3D label image + per-cell table (two-color class)
+.czi z-stack ──► segment_3d.py ──► 3D label image + per-cell table (class, spot counts)
              ──► mesh_3d.py ────► one closed surface mesh per cell (STL, OBJ)
              ──► blender/render_cells.py ──► 3D renders
              ──► angles_3d.py ──► one cell pair: two cross-sections, 8 angles, contact-face curvature
 ```
 
+## Example 1: dense tissue, both channels mark membranes
+
+![Raw two-color slices next to the color-coded segmentation](docs/example_preview.png)
+
+Both channels are merged into one membrane image, every cell is segmented, and each cell is classified by how much of its own membrane is labeled in each color.
+
+![All 122 cells rendered in Blender, colored by class](docs/tissue_render.png)
+
+The touching green pair, cells 87 and 111, cut through the middle of their contact face. The outlines are drawn over the green membrane image in the same plane.
+
+![Green pair: Blender views and cross-sections with angles](docs/tissue_pair_angles.png)
+
+| Plane | Top junction, inside 87 / 111 | Bottom junction, inside 87 / 111 | Tip 87 / 111 | Contact face |
+|---|---|---|---|---|
+| thin (sagittal-like) | 80° / 135° | 50° / 141° | 61° / 133° | nearly flat: bows 0.4 µm over 8.8 µm (R ≈ 63 µm), toward 87 |
+| wide (dorsal-like) | 116° / 167° | 179° / 136° | 160° / 62° | nearly flat: bows 0.2 µm over 10.5 µm (R ≈ 83 µm), toward 111 |
+
+## Example 2: two cell pairs, membranes plus small proteins
+
+With `--membrane magenta` the cells are cut from the membrane channel alone, so the green channel is free for a second measurement: `--spots green` finds the small bright spots and counts them per cell.
+
+![Two-color slices through both pairs next to the segmentation](docs/pairs_preview.png)
+
+Pair 1 (orange and yellow, cells 4 and 3) lies nearer the coverslip and pair 2 (blues, cells 7 and 6) deeper. The non-migratory cells are gray; all three run off the edge of the image. Green spheres are the detected spots, drawn inside see-through cells.
+
+![Both pairs and the non-migratory cells in Blender, with green spots](docs/pairs_render.png)
+
+| Cell | Role | Volume (µm³) | Depth (µm) | Green spots | Spots per 1,000 µm³ |
+|---|---|---|---|---|---|
+| 4 | pair 1 | 2,249 | 16 | 96 | 43 |
+| 3 | pair 1 | 4,179 | 12 | 213 | 51 |
+| 7 | pair 2 | 3,345 | 38 | 35 | 10 |
+| 6 | pair 2 | 4,157 | 37 | 42 | 10 |
+| 2 | non-migratory | 4,687 | 10 | 200 | 43 |
+| 5 | non-migratory | 5,912 | 34 | 55 | 9 |
+| 1 | non-migratory (edge piece) | 179 | 8 | 10 | 56 |
+
+The deeper cells have about a fifth of the spot density and half the green brightness of the shallow ones, in pairs and non-migratory cells alike, so most of that difference is likely signal lost with depth rather than biology. Compare spot counts only between cells at similar depth, or correct for depth first.
+
+Both pairs, each cut through its contact face, with the outlines over the membrane image:
+
+![Both pairs: Blender views and cross-sections with angles](docs/pairs_angles.png)
+
+| Pair | Plane | Top junction, inside i / j | Bottom junction, inside i / j | Tip i / j | Contact face |
+|---|---|---|---|---|---|
+| 4 \| 3 | thin | 93° / 84° | 75° / 116° | 147° / 122° | nearly flat: bows 0.8 µm over 13.9 µm |
+| 4 \| 3 | wide | 54° / 118° | 55° / 126° | 155° / 97° | curved: R = 14.5 µm, bows 1.3 µm over 12.1 µm, bulges into 4 |
+| 7 \| 6 | thin | 71° / 68° | 57° / 66° | 157° / 170° | nearly flat: bows 0.3 µm over 13.8 µm |
+| 7 \| 6 | wide | 105° / 64° | 56° / 132° | 72° / 106° | slightly curved: R = 80 µm, bows 1.1 µm over 21.5 µm, bulges into 6 |
+
+In pair 2's thin plane, which runs mostly along z, both junctions sit on a small ridge of the outline (the outside angle is 221° and 236°, where touching cells normally give less than 180°). Along z the optical resolution is about three times coarser, and the bright membrane between the cells smears above and below them, so the cell mask bulges there. Treat those four angles as the least reliable in the table. Cell 6's far end in the wide plane is where it touches a non-migratory cell, not a free tip.
+
 ## Setup
 
 ```bash
 poetry install            # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-poetry run pytest         # 13 tests on synthetic cells with known geometry
+poetry run pytest         # 16 tests on synthetic cells and volumes with known answers
 pip install bpy           # only for the Blender renders, or run them inside Blender
 ```
 
@@ -25,17 +89,18 @@ Python 3.12 or newer (`czifile` needs it).
 
 ## 1. Segmentation (`segment_3d.py`)
 
-1. **Load**: reads the two fluorescence channels and the voxel size from the CZI metadata. For raw Airyscan files, the *AiryScan Sum* channels are used automatically.
-2. **Combine**: matches the brightness of both membrane channels and merges them, so cells labeled in either color are found.
-3. **Segment cells**:
-   - Outlines the tissue from the membrane network.
-   - Places one seed per cell at minima of the smoothed membrane signal.
-   - Grows cells with a 3D watershed. A competing background seed takes the out-of-focus haze outside the outermost membrane.
+1. **Load**: reads the two fluorescence channels and the voxel size from the CZI metadata. For raw Airyscan files, the *AiryScan Sum* channels are used automatically. Each channel's constant offset is removed (its most common value: 0 for most files, about 10,000 in processed Airyscan files).
+2. **Membrane image**: by default both channels are membrane labels, so they are brightness-matched and merged, and cells labeled in either color are found. With `--membrane <color>` only that channel is used.
+3. **Segment cells**, in one of two modes:
+   - **Dense tissue** (default): outlines the tissue from the membrane network, places one seed per cell at minima of the smoothed membrane signal, and grows cells with a 3D watershed. A competing background seed takes the out-of-focus haze outside the outermost membrane.
+   - **Separate cell groups** (`--membrane`): keeps every group of cells above `--min-group` (500 µm³), not only the largest. A membrane label also marks small vesicles inside cells, which would cut cells apart, so bright dots (Hessian blob filter) are replaced by their surroundings first. Seeds and watershed use the membrane signal minus the depth below the group's surface, which puts one seed in the middle of each cell. The faces between touching cells are then smoothed at full resolution by label-wise Gaussian voting (`--face-smooth`, 1 µm), which removes the zig-zag a watershed boundary takes through a noisy image without moving the group's outline.
 4. **Classify**: scores each cell by the fraction of its own membrane that is labeled in each channel. The comparison is against the local surroundings, so it holds up with depth. Each cell gets a code: `1` = channel A only, `2` = channel B only, `3` = both, `4` = neither.
 5. **Per-channel objects**: also thresholds each channel on its own into 3D connected objects.
+6. **Spots** (`--spots <color>`): band-pass (difference of Gaussians, 0.15 and 0.6 µm), threshold at median + 6 × MAD inside cells, connected spots of 4 voxels or more, each assigned to the cell it lies in.
 
 ```bash
-python segment_3d.py path/to/file.czi -o results
+python segment_3d.py path/to/1.czi -o results
+python segment_3d.py path/to/double_pair.czi --membrane magenta --spots green --preview-z 50 160 -o results
 python view_3d.py results/<name>_cell_labels.tif results/<name>_cells.csv   # interactive HTML viewer
 ```
 
@@ -43,34 +108,36 @@ Channels are picked by their display color in ZEN (`--channels magenta green` by
 
 | File | Contents |
 |---|---|
-| `<name>_cells.csv` | One row per cell: volume (µm³), centroid (µm), membrane signal and labeled fraction per channel, class |
+| `<name>_cells.csv` | One row per cell: volume (µm³), centroid (µm), membrane signal and labeled fraction per channel, class; with `--spots` also spot count and mean intensity of that channel |
 | `<name>_cell_labels.tif` | 3D label image, one integer per cell (ImageJ TIFF with µm scale) |
 | `<name>_cell_classes.tif` | Cells painted with their class code (1–4) |
 | `<name>_<color>_objects.tif/.csv` | Each channel segmented on its own into 3D objects |
+| `<name>_<color>_spots.csv` | With `--spots`: one row per spot, with its cell, volume, peak intensity and position (µm) |
 | `<name>_overview.tif` | Both raw channels plus labels and classes as one ZCYX stack for Fiji / napari |
-| `<name>_preview.png` | Raw vs. segmentation at three z-planes and one XZ section |
+| `<name>_preview.png` | Raw vs. segmentation at three z-planes (or `--preview-z`) and one XZ section |
 | `<name>_3d.html` | Interactive 3D mesh viewer (from `view_3d.py`) |
 
 ### Tuning
 
 | Symptom | Parameter |
 |---|---|
-| Neighboring cells merged | lower `--seed-h` (default 0.1) or `--seed-smooth` (1.0 µm) |
-| Single cells split in pieces | raise `--seed-h` or `--seed-smooth` |
-| Tissue outline too loose / tight | `--tissue-factor` (0.35 × Otsu), `--tissue-close` (3 µm) |
+| Neighboring cells merged | lower `--seed-h` (default 0.1, or 0.2 with `--membrane`) or `--seed-smooth` (1.0 µm) |
+| Single cells split in pieces | raise `--seed-h` or `--seed-smooth`; with `--membrane` also `--depth-scale` (4 µm) |
+| Tissue outline too loose / tight | `--tissue-factor` (0.35 × Otsu, or 0.6 with `--membrane`), `--tissue-close` (3 µm, or 1 µm with `--membrane`) |
 | Haze at the surface kept as cells | raise `--rim` (3 µm) |
 | Too many / too few positive cells | `--positive-fraction A B` (0.3 0.45), `--contrast` (1.3) |
+| Too many / too few spots | `--spot-k` (6), `--spot-min-voxels` (4) |
 
-Neighboring cells share a membrane, so a cell next to a labeled cell picks up some signal on that shared face. That is why the positive fraction is set above ~0.3.
+Neighboring cells share a membrane, so a cell next to a labeled cell picks up some signal on that shared face. That is why the positive fraction is set above ~0.3. With `--membrane`, a gap-closing radius above about 1 µm also fills the groove where two cells meet, which flattens the junction angles.
 
 ### Runs
 
-| Stack | Size (z × y × x) | Cells | magenta only / green only / neither | Time | Peak memory |
-|---|---|---|---|---|---|
-| Tuning stack | 231 × 512 × 512 | 122 | 105 / 8 / 9 | 197 s | 5.3 GB |
-| Test stack (defaults not retuned) | 245 × 512 × 512 | 82 | 76 / 3 / 3 | 179 s | 5.6 GB |
+| Stack | Mode | Cells | Time | Peak memory |
+|---|---|---|---|---|
+| Dense tissue, 231 × 512 × 512 | default | 122 | 169 s | 5.3 GB |
+| Two cell pairs, 200 × 488 × 488 | `--membrane magenta --spots green` | 7 (+ 651 spots) | 66 s | 2.9 GB |
 
-Both are raw Airyscan stacks with 0.21 × 0.21 × 0.29 µm voxels, a magenta membrane marker on all cells and green on a subset. Times exclude reading the .czi and are on a 4-core cloud VM (an earlier run of the tuning stack took about 2.5 min and 2.7 GB). The tuning stack's result is identical to the preview above. Neither the cells nor the color calls were checked against hand-labeled cells. On the test stack, one label is unusually large (7,700 µm³, likely two merged cells), and dim cells deep in the stack drop out. Exporting the *processed* Airyscan image from ZEN gives sharper membranes and should improve the segmentation. The script reads those files too.
+On a 4-core cloud VM. The dense-tissue time excludes reading the .czi; the two-pair time includes it. The dense-tissue result is identical to the preview above and to the run before the `--membrane` mode was added. Neither stack's cells were checked against hand-labeled cells; check the preview and the cross-sections, which show the outlines over the raw image.
 
 ## 2. Cell meshes (`mesh_3d.py`)
 
@@ -79,27 +146,34 @@ python mesh_3d.py results/<name>_cell_labels.tif results/<name>_cells.csv -o res
 ```
 
 - Marching cubes on each cell's label at full resolution, with a one-voxel pad so every surface closes.
-- Taubin smoothing (300 iterations by default) removes the voxel staircase without shrinking the cell. On the tuning stack, mesh volume matches the voxel count to 0.15 % (median, 1.3 % worst), all 122 meshes are watertight, and meshing takes 43 s.
+- Taubin smoothing (300 iterations by default) removes the voxel staircase without shrinking the cell. On the dense tissue, mesh volume matches the voxel count to 0.15 % (median, 1.3 % worst), all 122 meshes are watertight, and meshing takes 43 s. On the two pairs: 0.0 % median, 0.2 % worst, 9 s.
 - Coordinates are in µm with axes x, y, z, so meshes import into Blender at true scale and orientation.
 - Writes `cell_<id>.stl` per cell, `cells.obj` with every cell as its own named object (`cell_012_green_only`), and `meshes.csv` with sizes and the volume check.
 
 ## 3. Blender renders (`blender/render_cells.py`)
 
 ```bash
-python blender/render_cells.py results/<name>_meshes/cells.obj -o results/<name>_render.png
+# every cell, colored by class
+python blender/render_cells.py results/1_meshes/cells.obj -o results/1_render.png
+# chosen cells in their own colors, the others gray and see-through, with the spots as spheres
+python blender/render_cells.py results/double_pair_meshes/cells.obj --color 4=#E69F00 --color 3=#F0E442 \
+    --color 7=#0072B2 --color 6=#56B4E9 --others "#9a9a9a" --alpha 0.5 \
+    --spots results/double_pair_green_spots.csv -o results/double_pair_render.png
+# a pair seen face-on to both cutting planes
 python blender/render_cells.py results/pair_87_111_cell_*.stl --frame results/pair_87_111_frame.json -o results/pair_87_111.png
 ```
 
-Headless Cycles render, cells colored by class. With `--frame` (written by `angles_3d.py`), it renders the pair face-on to each cutting plane with the pair axis left to right, which gives the 3D views that match the 2D cross-sections. `--blend` also saves the scene for interactive work. It runs with the `bpy` module or inside Blender (`blender -b -P blender/render_cells.py -- <args>`).
+Headless Cycles render. With `--frame` (written by `angles_3d.py`), it renders the pair face-on to each cutting plane with the pair axis left to right, which gives the 3D views that match the 2D cross-sections. `--blend` also saves the scene for interactive work. It runs with the `bpy` module or inside Blender (`blender -b -P blender/render_cells.py -- <args>`).
 
 ## 4. Cell pair angles and contact-face curvature (`angles_3d.py`)
 
 ```bash
-python angles_3d.py results/1_cell_labels.tif --pair 87 111
-python angles_3d.py results/11_cell_labels.tif --pair 55+67 62    # 55+67: one cell the segmentation split in two
+python angles_3d.py results/1_cell_labels.tif --pair 87 111 --image results/1_overview.tif --channel 1
+python angles_3d.py results/double_pair_cell_labels.tif --pair 7 6 --image results/double_pair_overview.tif
+python angles_3d.py results/<name>_cell_labels.tif --pair 55+67 62    # 55+67: one cell the segmentation split in two
 ```
 
-Everything is measured on 2D cell outlines in two cross-sections of the pair's meshes.
+Everything is measured on 2D cell outlines in two cross-sections of the pair's meshes. `--image` draws a channel of the overview stack underneath, resampled in the same plane, so the outlines can be checked against the membranes.
 
 **Cutting planes.** Both planes pass through the center of the contact face and contain its normal, the axis from one cell to the other. A plane that contains this axis crosses the rim of the contact face at a right angle, so the angles there are not skewed by an oblique cut. The two planes differ in the second direction they contain:
 
@@ -112,17 +186,17 @@ The face normal and both directions come from principal axes of the label voxels
 
 | Measurement | Where | How |
 |---|---|---|
-| Junction angles, top and bottom | where the contact face meets the outer outline | Three branches leave the junction: the contact face and each cell's free outline. Each gets a quadratic fit 0.5–5 µm from the corner. The angles are taken between tangents at the junction. The reported angle is the one inside each cell, between the contact face and that cell's free outline. The angle outside the pair (between the two free outlines) is also in the CSV. The three add up to 360°. |
+| Junction angles, top and bottom | where the contact face meets the outer outline | Three branches leave the junction: the contact face and each cell's free outline. Each gets a quadratic fit 0.5–5 µm from the corner, and the angles are the sectors between their tangents at the junction: inside each cell (between the contact face and that cell's free outline, the reported angle) and outside (between the two free outlines, also in the CSV). The three add up to 360°; an outside angle over 180° means the junction sits on a ridge of the outline. |
 | Tip angles, one per cell | each cell's outermost point along the pair axis | Angle between the outline's two sides, inside the cell. A rounded end gives about 180°. |
-| Contact-face curvature | the cell:cell boundary between the junctions | Circle fit: radius (µm), curvature (1/µm), arc angle (°), and which cell it bulges into. A face bulges away from the cell with the higher pressure. |
+| Contact-face curvature | the cell:cell boundary between the junctions | Geometric circle fit: radius (µm), curvature (1/µm), arc angle (°), and which cell it bulges into. A face bulges away from the cell with the higher pressure. Also the sagitta (how far the face bows off the straight line between its ends) and the fit residual. A face that crosses that line by more than 0.2 µm on both sides is reported as S-shaped. |
 
 The first 0.5 µm next to each corner is left out of the fits, because the voxel grid and smoothing round it off.
 
-**Outputs:** `pair_<i>_<j>_angles.csv` (one row per plane, including the inside angles, closure error and branch radii), `pair_<i>_<j>_sections.png` (both outlines with every tangent, angle and the fitted face drawn on), the two meshes as STL, and `pair_<i>_<j>_frame.json` (origin and axes of the cut) for the Blender views.
+**Outputs:** `pair_<i>_<j>_angles.csv` (one row per plane, including inside and outside angles, branch radii, face sagitta and fit residual), `pair_<i>_<j>_sections.png` (both outlines with every tangent, angle and the fitted face drawn on, over the image with `--image`), the two meshes as STL, and `pair_<i>_<j>_frame.json` (origin and axes of the cut) for the Blender views.
 
 ### Accuracy on synthetic pairs
 
-`benchmarks/angle_accuracy.py` voxelizes pairs with known geometry at the stacks' voxel size (0.29 × 0.21 × 0.21 µm), meshes them and measures them with the defaults. Raw results are in `benchmarks/results/angle_accuracy.csv`.
+`benchmarks/angle_accuracy.py` voxelizes pairs with known geometry at the dense-tissue stack's voxel size (0.29 × 0.21 × 0.21 µm), meshes them and measures them with the defaults. Raw results are in `benchmarks/results/angle_accuracy.csv`.
 
 | Quantity | Test shapes | n | Mean abs. error | Max abs. error | Bias |
 |---|---|---|---|---|---|
@@ -131,12 +205,13 @@ The first 0.5 µm next to each corner is left out of the fits, because the voxel
 | Tip angle | wedge-shaped ends, 90°, 120°, 140° | 6 | 1.0° | 1.7° | −0.5° |
 | Contact-face radius | spherical face, R = 12 µm | 2 | 0.06 µm | 0.09 µm | |
 
-How the defaults were chosen, on the same shapes:
+How the defaults were chosen, on the same shapes and on the real pairs:
 
 - **Smoothing.** With 100 Taubin iterations, the z-staircase left on the meshes biased angles in planes containing z (mean error 3.2°, worst 12°). 300 iterations brought that to 2.6° and 10.5° without changing volumes.
 - **Tangent model.** A circle fit overfit short, nearly straight sides (tip errors up to 98°). A quadratic fit kept all tip errors under 2°.
+- **Face circle.** An algebraic (Kasa) circle fit alone read nearly flat real faces as tightly curved (R = 12 µm for cells 87 + 111's thin-plane face, which bows only 0.4 µm over 8.8 µm). The geometric fit reads it as nearly flat (R ≈ 63 µm) and gives the same result as before on the synthetic face.
 
-**Limits.** Errors are largest for small cells (6 µm radius) and in planes that contain the z axis, where voxels are coarsest (0.29 µm, and the optical resolution is coarser still). Smoothing rounds sharp notches a little, so outside angles read about 2° low on average. Real outlines are rougher than these shapes, and the result depends on the segmentation, so check `_sections.png` before using a number.
+**Limits.** Errors are largest for small cells (6 µm radius) and in planes that contain the z axis, where voxels are coarsest and the optical resolution is coarser still. Smoothing rounds sharp notches a little, so outside angles read about 2° low on average. Real outlines are rougher than these shapes, and the result depends on the segmentation, so check `_sections.png` before using a number.
 
 ## Tests
 
@@ -144,4 +219,4 @@ How the defaults were chosen, on the same shapes:
 poetry run pytest
 ```
 
-Tests cover junction angles on three doublets, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, mesh closure, orientation and volume, mesh axis order, and merging split cells.
+Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, mesh closure, orientation and volume, mesh axis order, and merging split cells.
