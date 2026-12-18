@@ -16,7 +16,8 @@ is measured on the 2D cell outlines in those planes:
   inside cell i, inside cell j, and outside (between the two free outlines).
 - **Tip angles** (2 per plane). At each cell's far end (its outermost point
   along the pair axis), the angle between the outline's two sides there,
-  measured inside the cell (180° for a rounded end).
+  measured inside the cell (180° for a rounded end), and the outline's
+  curvature there (circle fit; negative for a dented end).
 - **Contact-face curvature** (1 per plane). A circle fitted to the cell:cell
   boundary between the two junctions: radius, curvature (1/radius), the arc's
   central angle, and which cell it bulges into. Also the sagitta (how far the
@@ -287,15 +288,20 @@ def measure_section(li, lj, tol=0.1, ds=0.05, skip=0.5, reach=5.0):
 
     # Tips: each cell's far end, its outermost point along the pair axis (as in
     # a side view with the pair lying horizontally); the angle there is between
-    # the outline's two sides.
+    # the outline's two sides. The outline's curvature there comes from a circle
+    # fitted to `reach` µm on either side: positive where the end is rounded
+    # outwards (circle center inside the cell), negative where it is dented.
     tips = []
     for loop, sign in ((ci, -1), (cj, 1)):
         k = int(np.argmax(sign * loop[:, 0]))
         sides = [branch_tangent(walk(loop, k, s_, reach, ds), skip, reach) for s_ in (1, -1)]
         if any(f is None for f in sides):
             raise ValueError("a tip is too short to fit")
+        near = np.vstack([walk(loop, k, -1, reach, ds)[::-1], walk(loop, k, 1, reach, ds)[1:]])
+        center, radius = fit_circle(near, max_radius=1e4)
+        curvature = 0.0 if center is None else float(np.sign(-sign * (center - loop[k])[0]) / radius)
         tips.append(dict(point=loop[k], angle=angle_between(sides[0][0], sides[1][0]),
-                         tangents=(sides[0][0], sides[1][0])))
+                         tangents=(sides[0][0], sides[1][0]), radius_um=radius, curvature_per_um=curvature))
 
     # Contact-face curvature, from the face points away from both junctions.
     face_pts = ci[face_idx]
@@ -358,6 +364,10 @@ def table(i, j, results):
                 row[f"{pos}_{key}"] = round(jn[key], 2)
         row["tip_i_angle"] = round(r["tips"][0]["angle"], 2)
         row["tip_j_angle"] = round(r["tips"][1]["angle"], 2)
+        row["tip_i_radius_um"] = round(r["tips"][0]["radius_um"], 2)
+        row["tip_j_radius_um"] = round(r["tips"][1]["radius_um"], 2)
+        row["tip_i_curvature_per_um"] = round(r["tips"][0]["curvature_per_um"], 4)
+        row["tip_j_curvature_per_um"] = round(r["tips"][1]["curvature_per_um"], 4)
         f = r["face"]
         row.update(face_chord_um=round(f["chord_um"], 2), face_radius_um=round(f["radius_um"], 2),
                    face_curvature_per_um=round(f["curvature_per_um"], 4), face_arc_deg=round(f["arc_deg"], 2),

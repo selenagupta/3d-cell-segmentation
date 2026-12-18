@@ -1,6 +1,6 @@
 # 3D cell segmentation
 
-3D segmentation of two-color Zeiss `.czi` z-stacks in Python (intensity thresholds, binary morphology and seeded 3D watershed), followed by surface meshes, Blender renders, and the contact angles and contact-face curvature of touching cell pairs, measured on 2D cross-sections. Time-lapses are segmented one time point at a time; the tracking is in [cell-tracking](https://github.com/selenagupta/cell-tracking).
+3D segmentation of two-color Zeiss `.czi` z-stacks in Python (intensity thresholds, binary morphology and seeded 3D watershed), followed by surface meshes, Blender renders, the contact angles and contact-face curvature of touching cell pairs, measured on 2D cross-sections, and the relative surface tensions and pressures that those shapes imply. Time-lapses are segmented one time point at a time; the tracking is in [cell-tracking](https://github.com/selenagupta/cell-tracking).
 
 One pipeline, two kinds of data: a dense tissue where both colors mark membranes, and separate cell pairs where one color marks membranes and the other marks small proteins.
 
@@ -23,6 +23,7 @@ The image files are not in the repository (4.0 GB and 191 MB).
              ──► mesh_3d.py ────► one closed surface mesh per cell (STL, OBJ)
              ──► blender/render_cells.py ──► 3D renders
              ──► angles_3d.py ──► one cell pair: two cross-sections, 8 angles, contact-face curvature
+                 ──► forces_3d.py ──► relative surface tensions and pressures of the pair
 time-lapse ──► segment_3d.py --time all ──► one label volume per time point, for cell-tracking
 ```
 
@@ -84,7 +85,7 @@ Pair 1's wide plane and pair 2's thin plane run mostly along z, where the optica
 
 ```bash
 poetry install            # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-poetry run pytest         # 17 tests on synthetic cells and volumes with known answers
+poetry run pytest         # 26 tests on synthetic cells and volumes with known answers
 pip install bpy           # only for the Blender renders, or run them inside Blender
 ```
 
@@ -200,7 +201,7 @@ The face normal and both directions come from principal axes of the label voxels
 | Measurement | Where | How |
 |---|---|---|
 | Junction angles, top and bottom | where the contact face meets the outer outline | Three branches leave the junction: the contact face and each cell's free outline. Each gets a quadratic fit 0.5–5 µm from the corner, and the angles are the sectors between their tangents at the junction: inside each cell (between the contact face and that cell's free outline, the reported angle) and outside (between the two free outlines, also in the CSV). The three add up to 360°; an outside angle over 180° means the junction sits on a ridge of the outline. |
-| Tip angles, one per cell | each cell's outermost point along the pair axis | Angle between the outline's two sides, inside the cell. A rounded end gives about 180°. |
+| Tip angles, one per cell | each cell's outermost point along the pair axis | Angle between the outline's two sides, inside the cell. A rounded end gives about 180°. Also the outline's curvature there, from a circle fitted 5 µm to either side (negative for a dented end), which `forces_3d.py` uses. |
 | Contact-face curvature | the cell:cell boundary between the junctions | Geometric circle fit: radius (µm), curvature (1/µm), arc angle (°), and which cell it bulges into. A face bulges away from the cell with the higher pressure. Also the sagitta (how far the face bows off the straight line between its ends) and the fit residual. A face that crosses that line by more than 0.2 µm on both sides is reported as S-shaped. |
 
 The first 0.5 µm next to each corner is left out of the fits, because the voxel grid and smoothing round it off.
@@ -248,10 +249,49 @@ How the defaults were chosen, on the same shapes and on the real pairs:
 
 **Limits.** Errors are largest for small cells (6 µm radius) and in planes that contain the z axis, where voxels are coarsest and the optical resolution is coarser still. Smoothing rounds sharp notches a little, so outside angles read about 2° low on average. Real outlines are rougher than these shapes, and the result depends on the segmentation, so check `_sections.png` before using a number.
 
+## 5. Tensions and pressures (`forces_3d.py`)
+
+```bash
+python forces_3d.py results/pair_87_111_angles.csv
+python forces_3d.py results/pair_7_6_angles.csv --planes wide    # leave out a poor plane
+```
+
+An image shows shape, not force. But touching cells at rest take the shape that balances the forces on their surfaces, as soap bubbles do, so the angles and curvatures from `angles_3d.py` can be inverted for forces. The pair is modeled as three surfaces under tension: the contact face (γ_face) and each cell's free outer surface (γ_i, γ_j). Results are relative: tensions in units of the mean free-surface tension γ̄, pressures in γ̄ per µm. Absolute values would need one force calibration.
+
+| Step | Model | How |
+|---|---|---|
+| Tensions | Young–Dupré force balance at each junction | The three tensions, each pulling along its surface's tangent, add up to zero: two linear equations per junction. The four junctions (top and bottom, in both planes) are stacked into one system A γ = 0 and solved by least squares (SVD: the singular vector with the smallest singular value). One junction alone gives the sine rule γ_face : γ_i : γ_j = sin θ_outside : sin θ_j : sin θ_i, and a symmetric pair gives γ_face = 2γ cos(θ_outside / 2). |
+| Pressures | Young–Laplace, Δp = 2γH | H is the surface's mean curvature: the average of its curvatures in the thin and wide planes, which are perpendicular and both contain the surface normal (Euler's theorem). Across the contact face this gives p_i − p_j; at each cell's tip, its pressure over the outside. |
+| Checks | | The leftover force per junction (how well one set of tensions fits all four junctions); junctions where the outside angle is over 180°, which no positive tensions can balance; and p_i − p_j from the face against the difference of the two tip pressures. |
+| Error bars | Monte Carlo | Angles redrawn with 3° noise (the angle error on synthetic pairs, below) and curvatures with 10 %; 16th–84th percentiles. They cover measurement noise only. A large leftover force means the model itself does not fit. |
+
+**Outputs:** `pair_<i>_<j>_forces.csv` (combined tensions, pressures, error bars and checks) and `pair_<i>_<j>_junction_forces.csv` (the tensions each junction gives on its own). The angle CSV needs the tip curvature columns that `angles_3d.py` now writes.
+
+**Accuracy on synthetic pairs.** `benchmarks/force_accuracy.py` builds 8 pairs in exact equilibrium from chosen tensions and radii (`synthetic.tension_doublet`: three spherical surfaces meeting at one rim), voxelizes them at the dense-tissue stack's voxel size, and meshes and measures them with the defaults. Raw results are in `benchmarks/results/force_accuracy.csv`.
+
+| Quantity | True values | Mean abs. error | Max abs. error |
+|---|---|---|---|
+| Tensions (face and each free surface) | 0.6–1.6 γ̄ | 0.018 | 0.063 |
+| p_i − p_j across the face | 0.013–0.133 γ̄/µm | 0.007 | 0.020 |
+| p_i − p_j from the tips | same | 0.010 | 0.030 |
+| Tip pressure over the outside | 0.20–0.33 γ̄/µm | 0.006 | 0.018 |
+
+The leftover force was at most 0.06 per junction on these pairs; above 0.1, the summary says the model does not fit.
+
+**On the example pairs:**
+
+| Pair | Junctions that balance | Contact-face tension, combined | Leftover force | Reading |
+|---|---|---|---|---|
+| 87 + 111 (dense tissue) | 4 of 4 | 1.38 | 0.73 | One set of tensions does not fit: single junctions give 0.30 to 1.98. In tissue each "free" surface is really a contact with a different neighbor at each junction, so only the per-junction rows mean something. |
+| 4 + 3 | 3 of 4 | 0.28 | 0.33 | Single junctions give 0.28 to 0.67. p_4 − p_3 is −0.015 across the nearly flat face but −0.41 from the tips, so the pressures do not check out. |
+| 7 + 6 | 0 of 4 | – | – | Every outside angle is 198° to 239°. Either something pulls on the free surfaces near the contact (these pairs are attached to other cells), or the angles are off. Its thin plane runs along z, where they are least reliable. |
+
+**Limits.** The model assumes one uniform tension per surface, a pair at rest, and free surfaces that touch only the surrounding medium. All three example pairs touch other cells, and their outlines are rougher than the synthetic ones, so on this data the output mostly shows how far each pair is from a free-standing pair.
+
 ## Tests
 
 ```bash
 poetry run pytest
 ```
 
-Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, mesh closure, orientation and volume, mesh axis order, and merging split cells.
+Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, tensions and pressures recovered from synthetic pairs in equilibrium (plus the sine rule, Young–Dupré, and junctions that cannot balance), mesh closure, orientation and volume, mesh axis order, and merging split cells.
