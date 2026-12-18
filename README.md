@@ -24,6 +24,7 @@ The image files are not in the repository (4.0 GB and 191 MB).
              ──► blender/render_cells.py ──► 3D renders
              ──► angles_3d.py ──► one cell pair: two cross-sections, 8 angles, contact-face curvature
                  ──► forces_3d.py ──► relative surface tensions and pressures of the pair
+                 ──► fiji/pair_angles.ijm ──► the same 2D measurements in Fiji, on exported sections
 time-lapse ──► segment_3d.py --time all ──► one label volume per time point, for cell-tracking
 ```
 
@@ -85,7 +86,7 @@ Pair 1's wide plane and pair 2's thin plane run mostly along z, where the optica
 
 ```bash
 poetry install            # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-poetry run pytest         # 26 tests on synthetic cells and volumes with known answers
+poetry run pytest         # 27 tests on synthetic cells and volumes with known answers
 pip install bpy           # only for the Blender renders, or run them inside Blender
 ```
 
@@ -206,7 +207,7 @@ The face normal and both directions come from principal axes of the label voxels
 
 The first 0.5 µm next to each corner is left out of the fits, because the voxel grid and smoothing round it off.
 
-**Outputs:** `pair_<i>_<j>_angles.csv` (one row per plane, including inside and outside angles, branch radii, face sagitta and fit residual), `pair_<i>_<j>_sections.png` (both outlines with every tangent, angle and the fitted face drawn on, over the image with `--image`), the two meshes as STL, and `pair_<i>_<j>_frame.json` (origin and axes of the cut) for the Blender views.
+**Outputs:** `pair_<i>_<j>_angles.csv` (one row per plane, including inside and outside angles, branch radii, face sagitta and fit residual), `pair_<i>_<j>_sections.png` (both outlines with every tangent, angle and the fitted face drawn on, over the image with `--image`), the two meshes as STL, and `pair_<i>_<j>_frame.json` (origin and axes of the cut) for the Blender views. With `--section-tifs`, also each plane's two outlines as a 2D label image (`pair_<i>_<j>_thin_section.tif`, `_wide_section.tif`) for the Fiji macro below.
 
 ### Correcting the contact face by hand
 
@@ -248,6 +249,27 @@ How the defaults were chosen, on the same shapes and on the real pairs:
 - **Face circle.** An algebraic (Kasa) circle fit alone read nearly flat real faces as tightly curved (R = 12 µm for cells 87 + 111's thin-plane face, which bows only 0.4 µm over 8.8 µm). The geometric fit reads it as nearly flat (R ≈ 63 µm) and gives the same result as before on the synthetic face.
 
 **Limits.** Errors are largest for small cells (6 µm radius) and in planes that contain the z axis, where voxels are coarsest and the optical resolution is coarser still. Smoothing rounds sharp notches a little, so outside angles read about 2° low on average. Real outlines are rougher than these shapes, and the result depends on the segmentation, so check `_sections.png` before using a number.
+
+### The same measurements in Fiji (`fiji/pair_angles.ijm`)
+
+For checking a section by eye, or measuring one cut in Fiji, `fiji/pair_angles.ijm` runs the 2D measurements in ImageJ's macro language. Its input is a calibrated 2D label image of one cross-section (cell i = 1, cell j = 2, pair axis left to right), such as the `--section-tifs` output or a slice made with Image > Stacks > Reslice.
+
+```bash
+python angles_3d.py results/1_cell_labels.tif --pair 87 111 --section-tifs
+xvfb-run -a java -jar ij.jar -batch fiji/pair_angles.ijm \
+    "input=results/pair_87_111_thin_section.tif output=results/thin_fiji.csv overlay=results/thin_fiji.png plane=thin"
+```
+
+Run from Fiji's menu instead, it asks for the settings, adds a row to a "Pair angles" table and draws the tangents and the face circle over the image. It traces each cell along its pixel edges, fits the same quadratics 0.5–5 µm from each corner, and uses Edit > Selection > Fit Circle for the face and the tips. Spline-smoothing the traced outlines first rounded off the junctions and moved the angles by up to 5°, so the outlines are not smoothed. Tested with ImageJ 1.54p (from Maven Central) under a virtual display; the paths must not contain spaces.
+
+`benchmarks/fiji_vs_python.py` runs both on the same sections (raw numbers in `benchmarks/results/fiji_vs_python.csv`):
+
+| Sections | Junction angles | Tip angles | Contact-face radius |
+|---|---|---|---|
+| 3 synthetic doublets | Fiji 2.0° from the exact values on average, Python 1.7° | Fiji and Python within 1.8° on average | both read the flat faces as flat |
+| 3 example pairs | Fiji and Python within 2.9° on average inside the cells (worst 14°, 87 + 111's top junction in the wide plane), 4.8° outside | within 7.8° on average (worst 26°, cell 3 in the thin plane) | within 1.3 µm on the clearly curved faces (18.7 vs 18.8 µm, 52.4 vs 51.2, 126.3 vs 126.1); 63 vs 85 µm and 83 vs 64 µm on 87 + 111's nearly flat faces |
+
+The largest gaps are at corners where the outline is least well defined, so a big difference between the two is a reason to check that number by eye.
 
 ## 5. Tensions and pressures (`forces_3d.py`)
 
@@ -294,4 +316,4 @@ The leftover force was at most 0.06 per junction on these pairs; above 0.1, the 
 poetry run pytest
 ```
 
-Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, tensions and pressures recovered from synthetic pairs in equilibrium (plus the sine rule, Young–Dupré, and junctions that cannot balance), mesh closure, orientation and volume, mesh axis order, and merging split cells.
+Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, tensions and pressures recovered from synthetic pairs in equilibrium (plus the sine rule, Young–Dupré, and junctions that cannot balance), mesh closure, orientation and volume, mesh axis order, and merging split cells. The Fiji macro test runs only when `IMAGEJ` names the command that runs ImageJ, e.g. `IMAGEJ="xvfb-run -a java -jar ij.jar" poetry run pytest tests/test_fiji.py`.

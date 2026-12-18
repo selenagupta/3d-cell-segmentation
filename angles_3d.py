@@ -377,6 +377,24 @@ def table(i, j, results):
     return pd.DataFrame(rows)
 
 
+def section_labels(result, px=0.05, pad=1.0):
+    """One plane's two cell outlines drawn as a 2D label image (cell i = 1, cell j = 2).
+
+    Columns run along u (cell i on the left), rows down v (the top junction is
+    near the top), at `px` µm per pixel: the input for fiji/pair_angles.ijm.
+    """
+    from skimage.draw import polygon
+
+    li, lj = result["outline_i"], result["outline_j"]
+    pts = np.vstack([li, lj])
+    (u0, v0), (u1, v1) = pts.min(0) - pad, pts.max(0) + pad
+    img = np.zeros((int(np.ceil((v1 - v0) / px)), int(np.ceil((u1 - u0) / px))), np.uint8)
+    for k, loop in ((1, li), (2, lj)):
+        rr, cc = polygon((v1 - loop[:, 1]) / px, (loop[:, 0] - u0) / px, img.shape)
+        img[rr, cc] = k
+    return img
+
+
 def plane_image(volume, spacing, frame, plane, half=30.0, step=0.1):
     """The image volume (z, y, x) resampled in one cutting plane, in the plot's (u, v) µm."""
     from scipy import ndimage as ndi
@@ -540,6 +558,8 @@ def main():
     ap.add_argument("--image", type=Path,
                     help="ImageJ TIFF to draw under the outlines, e.g. <name>_overview.tif from segment_3d.py")
     ap.add_argument("--channel", type=int, default=0, help="channel of --image to draw (default: 0)")
+    ap.add_argument("--section-tifs", action="store_true",
+                    help="also write each plane's outlines as a 2D label image, for fiji/pair_angles.ijm")
     ap.add_argument("-o", "--out", type=Path, help="output folder (default: next to the labels)")
     p = ap.parse_args()
 
@@ -578,6 +598,12 @@ def main():
         tifffile.imwrite(out / f"{stem}_labels.tif", relabeled, imagej=True, compression="zlib",
                          resolution=(1 / spacing[2], 1 / spacing[1]),
                          metadata=dict(spacing=spacing[0], unit="um", axes="ZYX"))
+    if p.section_tifs:
+        import tifffile
+
+        for name, r in results.items():
+            tifffile.imwrite(out / f"{stem}_{name}_section.tif", section_labels(r), imagej=True,
+                             resolution=(1 / 0.05, 1 / 0.05), metadata=dict(unit="um"))
     images = None
     if p.image:
         import tifffile
@@ -591,7 +617,8 @@ def main():
             "tip_i_angle", "tip_j_angle",
             "face_radius_um", "face_arc_deg", "face_sagitta_um", "face_bulge"]
     print(df[cols].to_string(index=False))
-    extra = ", _labels.tif" if p.face_points else ""
+    extra = (", _labels.tif" if p.face_points else "") + (", _thin_section.tif, _wide_section.tif"
+                                                          if p.section_tifs else "")
     print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl{extra}")
 
 
