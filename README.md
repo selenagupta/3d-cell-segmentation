@@ -11,7 +11,7 @@ One pipeline, two kinds of data: a dense tissue where both colors mark membranes
 | Green channel | membranes of a subset of cells | small proteins, seen as bright spots |
 | Acquisition | raw Airyscan, 8-bit, 231 × 512 × 512, 0.29 × 0.21 × 0.21 µm voxels | processed Airyscan, 16-bit, 200 × 488 × 488, 0.24 × 0.14 × 0.14 µm voxels |
 | Command | `segment_3d.py 1.czi` | `segment_3d.py double_pair.czi --membrane magenta --spots green` |
-| Result | 122 cells: 105 magenta only, 8 green only, 9 neither | 7 cells: both pairs split into their two cells, plus the non-migratory cells; 651 green spots assigned to cells |
+| Result | 122 cells: 105 magenta only, 8 green only, 9 neither | 7 cells: both pairs and the non-migratory cells, with the boundary inside each pair corrected from a hand tracing; 651 green spots assigned to cells |
 | Measured pair | cells 87 + 111 | cells 4 + 3 and cells 7 + 6 |
 
 The image files are not in the repository (4.0 GB and 191 MB).
@@ -46,6 +46,8 @@ The touching green pair, cells 87 and 111, cut through the middle of their conta
 
 With `--membrane magenta` the cells are cut from the membrane channel alone, so the green channel is free for a second measurement: `--spots green` finds the small bright spots and counts them per cell.
 
+The watershed found every cell but put the boundary inside each pair in the wrong place. In pair 1 it was tilted 42° from the real boundary and lay a median 2.6 µm (thin plane) and 5.1 µm (wide plane) away from it. So the boundary was traced by hand on two cross-sections of each pair, each pair was re-split along a smooth surface through the traced lines (`angles_3d.py --face-points`, see [Correcting the contact face by hand](#correcting-the-contact-face-by-hand)), and the per-cell table was redone on the corrected cells (`segment_3d.py --labels`). All figures and numbers below use the corrected pairs.
+
 ![Two-color slices through both pairs next to the segmentation](docs/pairs_preview.png)
 
 Pair 1 (orange and yellow, cells 4 and 3) lies nearer the coverslip and pair 2 (blues, cells 7 and 6) deeper. The non-migratory cells are gray; all three run off the edge of the image. Green spheres are the detected spots, drawn inside see-through cells.
@@ -54,10 +56,10 @@ Pair 1 (orange and yellow, cells 4 and 3) lies nearer the coverslip and pair 2 (
 
 | Cell | Role | Volume (µm³) | Depth (µm) | Green spots | Spots per 1,000 µm³ |
 |---|---|---|---|---|---|
-| 4 | pair 1 | 2,249 | 16 | 96 | 43 |
-| 3 | pair 1 | 4,179 | 12 | 213 | 51 |
-| 7 | pair 2 | 3,345 | 38 | 35 | 10 |
-| 6 | pair 2 | 4,157 | 37 | 42 | 10 |
+| 4 | pair 1 | 2,917 | 15 | 137 | 47 |
+| 3 | pair 1 | 3,511 | 12 | 172 | 49 |
+| 7 | pair 2 | 3,496 | 38 | 43 | 12 |
+| 6 | pair 2 | 4,006 | 37 | 34 | 8 |
 | 2 | non-migratory | 4,687 | 10 | 200 | 43 |
 | 5 | non-migratory | 5,912 | 34 | 55 | 9 |
 | 1 | non-migratory (edge piece) | 179 | 8 | 10 | 56 |
@@ -70,18 +72,18 @@ Both pairs, each cut through its contact face, with the outlines over the membra
 
 | Pair | Plane | Top junction, inside i / j | Bottom junction, inside i / j | Tip i / j | Contact face |
 |---|---|---|---|---|---|
-| 4 \| 3 | thin | 93° / 84° | 75° / 116° | 147° / 122° | nearly flat: bows 0.8 µm over 13.9 µm |
-| 4 \| 3 | wide | 54° / 118° | 55° / 126° | 155° / 97° | curved: R = 14.5 µm, bows 1.3 µm over 12.1 µm, bulges into 4 |
-| 7 \| 6 | thin | 71° / 68° | 57° / 66° | 157° / 170° | nearly flat: bows 0.3 µm over 13.8 µm |
-| 7 \| 6 | wide | 105° / 64° | 56° / 132° | 72° / 106° | slightly curved: R = 80 µm, bows 1.1 µm over 21.5 µm, bulges into 6 |
+| 4 \| 3 | thin | 78° / 136° | 110° / 102° | 95° / 139° | curved: R = 18.7 µm, bows 0.7 µm over 10.4 µm, bulges into 4 |
+| 4 \| 3 | wide | 144° / 46° | 41° / 128° | 179° / 93° | flat: bows 0.1 µm over 19.9 µm |
+| 7 \| 6 | thin | 85° / 50° | 81° / 40° | 176° / 149° | slightly curved: R = 52 µm, bows 0.6 µm over 14.9 µm, bulges into 6 |
+| 7 \| 6 | wide | 119° / 43° | 79° / 72° | 31° / 85° | slightly curved: R = 126 µm, bows 1.1 µm over 33.4 µm, bulges into 7 |
 
-In pair 2's thin plane, which runs mostly along z, both junctions sit on a small ridge of the outline (the outside angle is 221° and 236°, where touching cells normally give less than 180°). Along z the optical resolution is about three times coarser, and the bright membrane between the cells smears above and below them, so the cell mask bulges there. Treat those four angles as the least reliable in the table. Cell 6's far end in the wide plane is where it touches a non-migratory cell, not a free tip.
+Pair 1's wide plane and pair 2's thin plane run mostly along z, where the optical resolution is about three times coarser and the bright membrane between the cells smears above and below them, so the cell mask bulges there. In pair 2 all four junctions sit on a small ridge of the outline (outside angles of 198° to 239°, where touching cells normally give less than 180°), so treat pair 2's junction angles as the least reliable in the table. In the wide plane, cell 6's far end is where it touches a non-migratory cell, not a free tip, and cell 7's 31° tip is a thin protrusion.
 
 ## Setup
 
 ```bash
 poetry install            # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-poetry run pytest         # 16 tests on synthetic cells and volumes with known answers
+poetry run pytest         # 17 tests on synthetic cells and volumes with known answers
 pip install bpy           # only for the Blender renders, or run them inside Blender
 ```
 
@@ -101,6 +103,9 @@ Python 3.12 or newer (`czifile` needs it).
 ```bash
 python segment_3d.py path/to/1.czi -o results
 python segment_3d.py path/to/double_pair.czi --membrane magenta --spots green --preview-z 50 160 -o results
+# redo classes, spot counts and preview on cells corrected with angles_3d.py --face-points
+python segment_3d.py path/to/double_pair.czi --membrane magenta --spots green --labels results/pair_7_6_labels.tif \
+    --preview-z 50 160 -o results/corrected
 python view_3d.py results/<name>_cell_labels.tif results/<name>_cells.csv   # interactive HTML viewer
 ```
 
@@ -137,7 +142,7 @@ Neighboring cells share a membrane, so a cell next to a labeled cell picks up so
 | Dense tissue, 231 × 512 × 512 | default | 122 | 169 s | 5.3 GB |
 | Two cell pairs, 200 × 488 × 488 | `--membrane magenta --spots green` | 7 (+ 651 spots) | 66 s | 2.9 GB |
 
-On a 4-core cloud VM. The dense-tissue time excludes reading the .czi; the two-pair time includes it. The dense-tissue result is identical to the preview above and to the run before the `--membrane` mode was added. Neither stack's cells were checked against hand-labeled cells; check the preview and the cross-sections, which show the outlines over the raw image.
+On a 4-core cloud VM. The dense-tissue time excludes reading the .czi; the two-pair time includes it. The dense-tissue result is identical to the preview above and to the run before the `--membrane` mode was added. The dense tissue's cells were not checked against hand-labeled cells. In the two-pair stack, the boundary inside each pair was checked against a hand tracing and corrected (see [Correcting the contact face by hand](#correcting-the-contact-face-by-hand)). Check the preview and the cross-sections, which show the outlines over the raw image.
 
 ## 2. Cell meshes (`mesh_3d.py`)
 
@@ -171,6 +176,7 @@ Headless Cycles render. With `--frame` (written by `angles_3d.py`), it renders t
 python angles_3d.py results/1_cell_labels.tif --pair 87 111 --image results/1_overview.tif --channel 1
 python angles_3d.py results/double_pair_cell_labels.tif --pair 7 6 --image results/double_pair_overview.tif
 python angles_3d.py results/<name>_cell_labels.tif --pair 55+67 62    # 55+67: one cell the segmentation split in two
+python angles_3d.py results/double_pair_cell_labels.tif --pair 4 3 --face-points face_4_3.csv   # boundary traced by hand
 ```
 
 Everything is measured on 2D cell outlines in two cross-sections of the pair's meshes. `--image` draws a channel of the overview stack underneath, resampled in the same plane, so the outlines can be checked against the membranes.
@@ -193,6 +199,28 @@ The face normal and both directions come from principal axes of the label voxels
 The first 0.5 µm next to each corner is left out of the fits, because the voxel grid and smoothing round it off.
 
 **Outputs:** `pair_<i>_<j>_angles.csv` (one row per plane, including inside and outside angles, branch radii, face sagitta and fit residual), `pair_<i>_<j>_sections.png` (both outlines with every tangent, angle and the fitted face drawn on, over the image with `--image`), the two meshes as STL, and `pair_<i>_<j>_frame.json` (origin and axes of the cut) for the Blender views.
+
+### Correcting the contact face by hand
+
+When the segmentation puts the cell:cell boundary in the wrong place, `--face-points` takes points on the true boundary (a CSV with `x_um, y_um, z_um`), for example traced on the two cross-sections: a point (u, v) in a section plot is `origin + u·axis + v·thin` (or `wide`) from `_frame.json`. Points closer than 1 µm to the pair's outer surface are dropped, since a traced line often runs on along the outline. A smooth surface (quadratic in both directions across the pair axis, with a small penalty on the curvature terms the points do not pin down) is fitted through the rest, and both cells are re-split along it; bits cut off from the main body of a cell go to its partner. The pair is then measured as usual, with new cutting planes through the new contact face. `pair_<i>_<j>_labels.tif` holds the whole label volume with the pair corrected, so the next pair can be run on it, and `mesh_3d.py` and `segment_3d.py --labels` redo the meshes and per-cell counts.
+
+```bash
+python angles_3d.py results/double_pair_cell_labels.tif --pair 4 3 --face-points face_4_3.csv \
+    --image results/double_pair_overview.tif -o results
+python angles_3d.py results/pair_4_3_labels.tif --pair 7 6 --face-points face_7_6.csv \
+    --image results/double_pair_overview.tif -o results    # results/pair_7_6_labels.tif: both pairs corrected
+```
+
+On the two-pair stack the boundary was traced by hand on both cross-sections of each pair, as cut through the automatic split. Median distance, in those cross-sections, from the traced line to the boundary:
+
+| Pair | Plane | Automatic split | Corrected |
+|---|---|---|---|
+| 4 \| 3 | thin | 2.6 µm | 0.6 µm |
+| 4 \| 3 | wide | 5.1 µm | 1.2 µm |
+| 7 \| 6 | thin | 1.0 µm | 0.6 µm |
+| 7 \| 6 | wide | 1.3 µm | 0.6 µm |
+
+The fitted surfaces pass within 1.1 µm (pair 1) and 0.7 µm (pair 2) RMS of the traced points. The correction moved 707 µm³ and 425 µm³ between the two cells and turned the contact face by 42° (pair 1) and 14° (pair 2). Letting the corrected boundary snap to the brightest membrane within 1.5 µm made the faces S-shaped, so the fitted surface is used as is.
 
 ### Accuracy on synthetic pairs
 
@@ -219,4 +247,4 @@ How the defaults were chosen, on the same shapes and on the real pairs:
 poetry run pytest
 ```
 
-Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, mesh closure, orientation and volume, mesh axis order, and merging split cells.
+Tests cover offset removal and spot detection, junction angles on three doublets, sectors at a ridge-shaped junction, tip angles on wedges, the curvature radius and bulge direction of a curved face, the pair axis and plane directions, re-splitting a pair along traced points, mesh closure, orientation and volume, mesh axis order, and merging split cells.

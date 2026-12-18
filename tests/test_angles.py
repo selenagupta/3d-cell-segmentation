@@ -102,3 +102,23 @@ def test_pair_volume_merges_split_cells():
     labels = np.array([[[1, 2, 3, 4]]])
     assert A.pair_volume(labels, [1, 2], [3]).tolist() == [[[1, 1, 2, 0]]]
     assert A.parse_group("55+67") == [55, 67]
+
+
+def test_split_along_traced_points_moves_a_wrong_boundary():
+    # An ellipsoid pair whose true boundary is tilted 31° but was split straight down the middle.
+    z, y, x = np.indices((44, 64, 110)) * np.reshape(SPACING, (3, 1, 1, 1))
+    cz, cy, cx = 6.3, 6.6, 11.4
+    union = ((x - cx) / 10) ** 2 + ((y - cy) / 6) ** 2 + ((z - cz) / 5) ** 2 < 1
+    true_i = x < cx + 0.6 * (y - cy)
+    wrong = np.where(union, np.where(x < cx + 2, 1, 2), 0).astype(np.uint8)
+    # Points on the true boundary, traced on two perpendicular planes through the middle.
+    s = np.linspace(-4, 4, 41)
+    pts = np.vstack([np.column_stack([cx + 0.6 * s, cy + s, np.full_like(s, cz)]),
+                     np.column_stack([np.full_like(s, cx), np.full_like(s, cy), cz + s])])
+    fixed, rms = A.split_along_points(wrong, SPACING, pts)
+    assert rms < 0.05
+    assert np.array_equal(fixed > 0, union)
+    wrong_before = (wrong[union] == 1) != true_i[union]
+    wrong_after = (fixed[union] == 1) != true_i[union]
+    assert wrong_before.mean() > 0.1
+    assert wrong_after.mean() < 0.005

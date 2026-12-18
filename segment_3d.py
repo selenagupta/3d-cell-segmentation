@@ -34,6 +34,7 @@ Usage
     python segment_3d.py path/to/file.czi -o results/
     python segment_3d.py file.czi --channels magenta green --seed-h 0.15
     python segment_3d.py pairs.czi --membrane magenta --spots green
+    python segment_3d.py pairs.czi --membrane magenta --spots green --labels pair_7_6_labels.tif   # corrected cells
 
 Run `python segment_3d.py -h` for all tuning parameters.
 """
@@ -549,6 +550,9 @@ def main():
     ap.add_argument("--membrane", default=None, metavar="COLOR",
                     help="cut cells from this channel only and treat the stack as separate groups of "
                          "cells (default: merge both channels, dense tissue)")
+    ap.add_argument("--labels", type=Path, default=None,
+                    help="cell label volume to use instead of segmenting, e.g. one corrected with "
+                         "angles_3d.py --face-points; classes, objects, spots and preview are redone")
     ap.add_argument("--spots", default=None, metavar="COLOR",
                     help="find small bright spots in this channel and count them per cell")
     ap.add_argument("--tissue-factor", type=float, default=None,
@@ -619,7 +623,13 @@ def main():
             print(f"  {k}: removed constant offset {offset}")
 
     sms = {k: smooth(chans[k], spacing, p.smooth) for k in keys}
-    if p.membrane:
+    if p.labels:
+        labels = tifffile.imread(p.labels)
+        if labels.shape != chans[keys[0]].shape:
+            raise SystemExit(f"{p.labels.name} is {labels.shape}, the image is {chans[keys[0]].shape}")
+        print(f"Using the cells in {p.labels.name}: {len(np.unique(labels)) - 1}")
+        tissue = labels > 0
+    elif p.membrane:
         print(f"Segmenting cell groups from {p.membrane}")
         labels, tissue = segment_cell_groups(chans[p.membrane], spacing, p)
     else:

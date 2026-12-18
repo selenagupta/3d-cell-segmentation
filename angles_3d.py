@@ -27,10 +27,17 @@ is measured on the 2D cell outlines in those planes:
     python angles_3d.py results/1_cell_labels.tif --pair 87 111
     python angles_3d.py results/double_pair_cell_labels.tif --pair 7 6 --image results/double_pair_overview.tif
     python angles_3d.py results/<name>_cell_labels.tif --pair 55+67 62   # 55+67: one cell split in two
+    python angles_3d.py results/double_pair_cell_labels.tif --pair 4 3 --face-points face_4_3.csv
 
 Writes `pair_<i>_<j>_angles.csv` (one row per plane), `pair_<i>_<j>_sections.png`
 (both outlines with every measurement drawn on), the two cell meshes (STL) and
 the cutting frame (`_frame.json`) for the matching 3D views in Blender.
+
+If the segmentation put the cell:cell boundary in the wrong place, give
+`--face-points`: points on the true boundary (e.g. traced by hand on two
+cross-sections). The pair is re-split along a smooth surface through them
+before measuring, and the whole label volume with this pair corrected is
+written to `_labels.tif`.
 """
 
 import argparse
@@ -40,6 +47,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import trimesh
+from scipy import ndimage as ndi
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
@@ -430,6 +438,66 @@ def plot(results, i, j, path, ray=3.0, images=None):
     plt.close(fig)
 
 
+def split_along_points(pair, spacing, points_xyz, ridge=1.0, edge=1.0):
+    """Re-split a pair along a smooth surface through hand-placed boundary points.
+
+    For when the segmentation put the cell:cell boundary in the wrong place.
+    `points_xyz` (µm, x y z) lie on the true boundary, e.g. traced on two
+    cross-sections. Points closer than `edge` µm to the pair's outer surface
+    are dropped (a traced line often runs on along the outline). In the
+    current pair frame the boundary is fitted as
+    u = a + b t + c w + d t² + e w² + f t w (u along the pair axis, t and w
+    the thin and wide directions); a small ridge penalty keeps the quadratic
+    terms the points do not pin down (e.g. t w for two planes) near zero.
+    Voxels of both cells on the cell-i side of that surface become cell i;
+    stray bits cut off from the main body of a cell go to the other cell.
+    Returns the new pair volume (1 / 2) and the RMS distance along u of the
+    points from the fitted surface.
+    """
+    sp = np.asarray(spacing)
+    fr = pair_frame(pair, spacing, 1, 2)
+    union = pair > 0
+    sl = tuple(slice(max(s.start - 2, 0), s.stop + 2) for s in ndi.find_objects(union.astype(np.uint8))[0])
+    u_crop = union[sl]
+    depth = ndi.distance_transform_edt(u_crop, sampling=sp)
+    pts = np.asarray(points_xyz, float)
+    idx = np.round(pts[:, ::-1] / sp - [s.start for s in sl]).astype(int)
+    ok = np.all((idx >= 0) & (idx < u_crop.shape), axis=1)
+    ok[ok] = depth[tuple(idx[ok].T)] >= edge
+    if ok.sum() < 10:
+        raise ValueError("fewer than 10 boundary points lie inside the pair")
+    rel = pts[ok] - fr["origin"]
+    u, t, w = rel @ fr["axis"], rel @ fr["thin"], rel @ fr["wide"]
+
+    def design(t, w):
+        return np.column_stack([np.ones_like(t), t, w, t * t, w * w, t * w])
+
+    X = design(t, w)
+    penalty = np.diag([0, 0, 0, 1, 1, 1]) * ridge * len(u) * 1e-3
+    coef = np.linalg.solve(X.T @ X + penalty, X.T @ u)
+    rms = float(np.sqrt(np.mean((u - X @ coef) ** 2)))
+
+    zyx = np.argwhere(u_crop)
+    vox = ((zyx + [s.start for s in sl]) * sp)[:, ::-1] - fr["origin"]
+    gap = vox @ fr["axis"] - design(vox @ fr["thin"], vox @ fr["wide"]) @ coef
+    crop = np.zeros(u_crop.shape, pair.dtype)
+    crop[tuple(zyx.T)] = np.where(gap < 0, 1, 2)
+    for k in (1, 2):
+        parts, n = ndi.label(crop == k)
+        if n > 1:
+            main = np.argmax(np.bincount(parts.ravel())[1:]) + 1
+            crop[(parts > 0) & (parts != main)] = 3 - k
+    out = np.zeros_like(pair)
+    out[sl] = crop
+    return out, rms
+
+
+def read_points(path):
+    """x_um, y_um, z_um columns from a CSV file."""
+    df = pd.read_csv(path)
+    return df[["x_um", "y_um", "z_um"]].to_numpy(float)
+
+
 def pair_volume(labels, group_i, group_j):
     """Label volume holding only the pair: 1 = cells in group_i, 2 = cells in group_j.
 
@@ -456,6 +524,9 @@ def main():
     ap.add_argument("--smooth", type=int, default=300, help="Taubin smoothing iterations for the meshes")
     ap.add_argument("--skip", type=float, default=0.5, help="outline length ignored next to each corner, µm")
     ap.add_argument("--reach", type=float, default=5.0, help="outline length fitted at each corner, µm")
+    ap.add_argument("--face-points", type=Path,
+                    help="CSV of points (x_um, y_um, z_um) on the true cell:cell boundary: re-split the "
+                         "pair along a smooth surface through them before measuring")
     ap.add_argument("--image", type=Path,
                     help="ImageJ TIFF to draw under the outlines, e.g. <name>_overview.tif from segment_3d.py")
     ap.add_argument("--channel", type=int, default=0, help="channel of --image to draw (default: 0)")
@@ -465,6 +536,11 @@ def main():
     names = [x.replace(",", "+") for x in p.pair]
     labels, spacing = read_labels(p.labels)
     pair = pair_volume(labels, parse_group(p.pair[0]), parse_group(p.pair[1]))
+    if p.face_points:
+        pair, rms = split_along_points(pair, spacing, read_points(p.face_points))
+        moved = int((pair != pair_volume(labels, parse_group(p.pair[0]), parse_group(p.pair[1]))).sum())
+        print(f"re-split along {p.face_points.name}: points within {rms:.2f} µm (RMS) of the surface, "
+              f"{moved * np.prod(spacing):.0f} µm³ changed cell")
     meshes = dict(cell_meshes(pair, spacing, smooth_iter=p.smooth))
     if set(meshes) != {1, 2}:
         raise SystemExit(f"cell ids not found in {p.labels.name}: {p.pair}")
@@ -480,6 +556,18 @@ def main():
         {k: np.round(v, 5).tolist() for k, v in frame.items()}, indent=1))
     df = table(*names, results)
     df.to_csv(out / f"{stem}_angles.csv", index=False)
+    if p.face_points:
+        import tifffile
+
+        # The whole label volume with this pair re-split, so meshes, renders and
+        # per-cell counts (segment_3d.py --labels) can be redone from it.
+        ids = [parse_group(x)[0] for x in p.pair]
+        relabeled = labels.copy()
+        both = pair > 0
+        relabeled[both] = np.where(pair[both] == 1, ids[0], ids[1])
+        tifffile.imwrite(out / f"{stem}_labels.tif", relabeled, imagej=True, compression="zlib",
+                         resolution=(1 / spacing[2], 1 / spacing[1]),
+                         metadata=dict(spacing=spacing[0], unit="um", axes="ZYX"))
     images = None
     if p.image:
         import tifffile
@@ -493,7 +581,8 @@ def main():
             "tip_i_angle", "tip_j_angle",
             "face_radius_um", "face_arc_deg", "face_sagitta_um", "face_bulge"]
     print(df[cols].to_string(index=False))
-    print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl")
+    extra = ", _labels.tif" if p.face_points else ""
+    print(f"-> {out / stem}_angles.csv, _sections.png, _frame.json, _cell_*.stl{extra}")
 
 
 if __name__ == "__main__":
