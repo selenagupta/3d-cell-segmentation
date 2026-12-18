@@ -7,3 +7,4 @@ imagecodecs
 pandas
 matplotlib
 plotly
+trimesh>=4.0
